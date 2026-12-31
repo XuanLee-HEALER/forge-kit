@@ -5,8 +5,11 @@ import type { Browser, Page } from "playwright-core";
 import type { InstanceCost, SessionList } from "../../ui/src/contracts";
 import type { WorkflowData } from "../../ui/src/pipeline/types";
 import type { WorkspaceData } from "../../ui/src/telemetry/types";
-import { mainSession, primaryTask } from "./browser-content";
+import { archiveTask, mainSession, primaryTask } from "./browser-content";
 import { browserBuild, browserFixture, observeBrowser, taskHref } from "./browser-fixture";
+import { seedBrowserFamily, seedFamilyEvidence } from "./browser-family-fixture";
+import { gatesTask, seedBrowserGates } from "./browser-gate-fixture";
+import { finalDiff, lastChange, seedLongPanels } from "./browser-polish-fixture";
 import {
   advance,
   beginFrames,
@@ -101,9 +104,9 @@ type Scenario = {
   record: (name: string) => (frames: Report) => void;
 };
 
-async function exercise(label: string, run: (scenario: Scenario) => Promise<void>) {
+async function exercise(label: string, run: (scenario: Scenario) => Promise<void>, localGit = false) {
   const started = performance.now();
-  const fixture = browserFixture(build.dist);
+  const fixture = browserFixture(build.dist, { localGit });
   const stored = fixture.alpha.ledger!;
   const second = fixture.bravo.ledger!;
   for (const [ledger, task, title] of [
@@ -117,7 +120,8 @@ async function exercise(label: string, run: (scenario: Scenario) => Promise<void
     { kind: "blocker", id: "snapshot-fixture", taskId: primaryTask, status: "OPEN" },
     fixtureTime,
   );
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const scenarioBrowser = localGit ? await build.launch() : browser;
+  const context = await scenarioBrowser.newContext({ viewport: { width: 1280, height: 900 } });
   const page = await context.newPage();
   page.setDefaultTimeout(6000);
   const proxy = snapshotProxy(fixture.origin);
@@ -155,6 +159,7 @@ async function exercise(label: string, run: (scenario: Scenario) => Promise<void
       await context.close();
       await proxy.close();
       await fixture.close();
+      if (localGit) await scenarioBrowser.close();
     }
   }
 }
@@ -1033,4 +1038,164 @@ test("T08 rebind clears the prior binding's focused event", async () => {
     ).toEqual([]);
     expect(await page.getByText(mark.a, exact).count()).toBe(0);
   });
+}, 30_000);
+
+/** Hold the real root response so a same-binding refresh must visibly remove the old tree. */
+async function revalidateBinding(
+  s: Scenario,
+  path: string,
+  entries: Scenario["fixture"]["entries"],
+  count: number,
+  removed: () => Promise<void>,
+) {
+  const { fixture, page, proxy } = s;
+  const next = proxy.holdResponses(path);
+  fixture.registry(entries);
+  try {
+    await observedSource(page, "registry.updated", stream, count);
+    await replyWithin(next.arrived, path);
+    await removed();
+  } finally {
+    next.release();
+  }
+}
+
+test("T08 restores native archive and nested workflow details only on their verified binding", async () => {
+  await exercise(
+    "T08-restore-details",
+    async (s) => {
+      const { fixture, page, proxy } = s;
+      seedBrowserFamily(fixture);
+      seedFamilyEvidence(fixture);
+      seedBrowserGates(fixture.bravo);
+      for (const instance of [fixture.alpha, fixture.bravo]) {
+        const ledger = instance.ledger!;
+        ledger.openTask({
+          task_id: "fixture-child",
+          title: "Fixture child",
+          endpoint: "local",
+          depth: "targeted",
+        });
+        ledger.db.query("UPDATE tasks SET parent_task_id=? WHERE task_id=?").run(gatesTask, "fixture-child");
+      }
+      await page.goto(proxy.origin + overviewHref);
+      await observedSource(page, "open", stream);
+      await button(page, "归档账本").click();
+      const archived = page
+        .getByRole("row")
+        .filter({ has: page.locator(`a.telemetry-task-title[href="${taskHref(alpha, archiveTask)}"]`) });
+      const archiveHistory = archived.locator(".archive-history");
+      await archiveHistory.locator(":scope > summary").click();
+      await archiveHistory.locator(".history-receipt").first().waitFor();
+      await revalidateBinding(
+        s,
+        overview,
+        fixture.entries.filter((entry) => entry.id === alpha),
+        1,
+        () => archiveHistory.waitFor({ state: "detached" }),
+      );
+      await archiveHistory.locator(".history-receipt").first().waitFor();
+      expect(await archiveHistory.getAttribute("open")).not.toBeNull();
+
+      await link(page, taskHref(alpha, gatesTask)).click();
+      const relations = page.locator(".pipeline-relations details");
+      const readiness = page
+        .locator(".pipeline-readiness-detail")
+        .filter({ has: page.getByText("就绪详情", exact) });
+      const record = readiness.locator("details").first();
+      const otherRecord = readiness.locator("details").nth(1);
+      await relations.locator(":scope > summary").click();
+      await relations.getByText("Fixture child", { exact: false }).waitFor();
+      await readiness.locator(":scope > summary").click();
+      await record.locator(":scope > summary").click();
+      await record.locator(".pipeline-json").waitFor();
+      expect(await otherRecord.getAttribute("open")).toBeNull();
+      const originalRecord = await record.locator(".pipeline-json").textContent();
+      const workflow = taskPath(alpha, gatesTask) + "/workflow";
+      await revalidateBinding(s, workflow, fixture.entries, 2, () =>
+        readiness.waitFor({ state: "detached" }),
+      );
+      await relations.getByText("Fixture child", { exact: false }).waitFor();
+      await record.locator(".pipeline-json").waitFor();
+      expect(await record.locator(".pipeline-json").textContent()).toBe(originalRecord);
+      for (const details of [relations, readiness, record])
+        expect(await details.getAttribute("open")).not.toBeNull();
+      expect(await otherRecord.getAttribute("open")).toBeNull();
+
+      fixture.registry([{ ...fixture.entries[0]!, root: fixture.bravo.path }]);
+      await alert(page, bindingError).waitFor();
+      await alert(page, bindingError).getByRole("button", { name: "重试" }).click();
+      await readiness.waitFor();
+      for (const details of [relations, readiness, record, otherRecord])
+        expect(await details.getAttribute("open")).toBeNull();
+    },
+    true,
+  );
+}, 30_000);
+
+test("T08 restores the long patch position and focused browsing context on the same binding", async () => {
+  await exercise(
+    "T08-restore-patch",
+    async (s) => {
+      const { fixture, page, proxy } = s;
+      seedLongPanels(fixture);
+      seedLongPanels({ ...fixture, alpha: fixture.bravo });
+      await page.goto(proxy.origin + hrefA + "?tab=changes");
+      await observedSource(page, "open", stream);
+      const search = page.getByRole("searchbox", { name: "搜索文件", ...exact });
+      const tree = page.getByRole("navigation", { name: "变更文件目录", ...exact });
+      await tree.getByText("fixtures", exact).click();
+      await search.fill(lastChange);
+      const file = tree.getByRole("button", { name: new RegExp(lastChange) });
+      await file.click();
+      await button(page, "Split").click();
+      const patch = page.getByRole("region", { name: "文件补丁", ...exact });
+      await patch.getByText(finalDiff).waitFor();
+      await patch.focus();
+      const position = await patch.evaluate((node) => {
+        node.scrollLeft = 320;
+        window.scrollTo(0, 1000);
+        return { x: node.scrollLeft, y: window.scrollY };
+      });
+      expect(position.x).toBeGreaterThan(0);
+      expect(position.y).toBeGreaterThan(0);
+      await settleFrames(page);
+      await revalidateBinding(
+        s,
+        detailA,
+        fixture.entries.filter((entry) => entry.id === alpha),
+        1,
+        () => patch.waitFor({ state: "detached" }),
+      );
+      await patch.getByText(finalDiff).waitFor();
+      await settleFrames(page);
+      expect(
+        await patch.evaluate((node) => ({
+          x: node.scrollLeft,
+          y: window.scrollY,
+          focused: document.activeElement === node,
+        })),
+      ).toEqual({ ...position, focused: true });
+      expect(await search.inputValue()).toBe(lastChange);
+      expect(await button(page, "Split").getAttribute("aria-pressed")).toBe("true");
+      expect(new URL(page.url()).searchParams.get("tab")).toBe("changes");
+
+      fixture.registry([{ ...fixture.entries[0]!, root: fixture.bravo.path }]);
+      await alert(page, bindingError).waitFor();
+      await alert(page, bindingError).getByRole("button", { name: "重试" }).click();
+      await visible(page, mark.bravo);
+      await settleFrames(page);
+      await search.waitFor();
+      expect(await search.inputValue()).toBe("");
+      expect(await patch.count()).toBe(0);
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      await tree.getByText("fixtures", exact).click();
+      await search.fill(lastChange);
+      await file.click();
+      await patch.getByText(finalDiff).waitFor();
+      expect(await button(page, "Unified").getAttribute("aria-pressed")).toBe("true");
+      expect(await patch.evaluate((node) => node.scrollLeft)).toBe(0);
+    },
+    true,
+  );
 }, 30_000);
