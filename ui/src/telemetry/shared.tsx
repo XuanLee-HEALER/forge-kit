@@ -40,9 +40,9 @@ const tones: Record<string, string> = {
   in_progress: "active",
 };
 
-export function Signal({ value }: { value: string | null | undefined }) {
+export function Signal({ value, tone }: { value: string | null | undefined; tone?: string }) {
   return (
-    <span className="telemetry-signal" data-tone={tones[value ?? ""] ?? "neutral"}>
+    <span className="telemetry-signal" data-tone={tone ?? tones[value ?? ""] ?? "neutral"}>
       <i />
       {value ?? "未知"}
     </span>

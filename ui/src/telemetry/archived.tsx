@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { instanceApi, taskHref, useResource } from "../client";
-import { ResourceView, taskStatus, timestamp } from "../components";
+import { ResourceView, State, taskStatus, timestamp } from "../components";
 import { ArchiveEvidenceHistory, ClosureNote } from "../modules/evidence-history";
 import type { useLive } from "../realtime";
 import { FreshnessNote, numberText, Placeholder, Signal, TableFrame } from "./shared";
@@ -96,7 +96,7 @@ export function Archived({ instanceId, live }: { instanceId: string; live: Retur
                           )}
                         </td>
                         <td>
-                          <Signal value={task.status} />
+                          <State state={task.status} />
                           {task.readiness && <Signal value={task.readiness.state} />}
                         </td>
                         <td>

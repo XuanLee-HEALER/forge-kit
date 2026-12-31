@@ -59,7 +59,8 @@
   align-items: center;
   justify-content: space-between;
 }
-.telemetry-issue { overflow-wrap: anywhere; flex: 1 1 220px; }
+.telemetry-health > .telemetry-issue { display: block; min-width: 0; overflow-wrap: anywhere; flex: 1 1 220px; }
+.telemetry-issue strong { white-space: nowrap; }
 .telemetry-mono, .telemetry-task-id, .telemetry-repo, .telemetry-config-value, .telemetry-config-row pre {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-variant-numeric: tabular-nums;

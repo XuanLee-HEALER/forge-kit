@@ -34,7 +34,10 @@ function AttentionBar({ attention, instanceId }: { attention: Attention[] | null
       <ul className="telemetry-records">
         {attention.map((item) => (
           <li key={`${item.kind}:${item.id}:${item.task_id ?? ""}`}>
-            <Signal value={item.status} />
+            <Signal
+              value={item.status}
+              tone={item.kind === "blocker" && item.status === "OPEN" ? "fail" : undefined}
+            />
             <span className="telemetry-tag">{item.kind}</span>
             {item.task_id ? (
               <a href={taskHref(instanceId, item.task_id)}>{item.title}</a>

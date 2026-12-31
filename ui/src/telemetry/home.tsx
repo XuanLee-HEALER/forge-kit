@@ -101,7 +101,11 @@ export function Home({ data }: { data: HomeData }) {
       </header>
       {data.instances.length === 0 ? (
         <div className="telemetry-panel">
-          <Placeholder>暂无登记工作台</Placeholder>
+          <Placeholder>
+            <strong>尚未登记工作台</strong>
+            <br />
+            在工作台目录运行 <code>forge ui register</code>。
+          </Placeholder>
         </div>
       ) : (
         <div className="telemetry-matrix">
