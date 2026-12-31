@@ -2,33 +2,24 @@ import { resolve } from "node:path";
 import type { Instance } from "../../instance-registry/registry";
 import { taskNotFound, UiError } from "../http/http-error";
 import type { BoundInstance } from "../http/instance-binding";
-import { type Blueprint, blueprintHealth, lightBlueprint } from "../projections/blueprint";
-import { type Anchor, anchorVersion, anchorsStable, fixedAnchors } from "./anchors";
+import { InputDrift } from "../projections/ledger-reader";
+import { type Composition, type Dto, type Snapshot, combine, semanticJson } from "./snapshot";
+export type { Freshness } from "./snapshot";
+import { anchorVersion, anchorsStable, fixedAnchors } from "./anchors";
 import {
   type DirectResource,
   type Params,
   type ProjectionResource,
-  record,
+  type Probe,
+  isProbe,
+  sameProbe,
+  isProjection,
   unavailable,
   validInstance,
   validDirectResult,
 } from "./protocol";
 import { Scheduler } from "./scheduler";
 
-export type Freshness = {
-  stale: boolean;
-  refreshing: boolean;
-  refreshed_at: string | null;
-};
-type Dto = Record<string, unknown>;
-type Snapshot = Dto & { freshness: Freshness };
-type Probe = {
-  identity: string;
-  generation: number;
-  watermark: string;
-  lifetime: string;
-  taskExists?: boolean;
-};
 type Scope = {
   bound: BoundInstance;
   key: string;
@@ -51,44 +42,14 @@ type Entry = {
   failed?: unknown;
   retryAt: number;
   retryDrift?: boolean;
+  combined?: Composition;
+  combinedObserved?: boolean;
 };
 const refreshAfter = 30_000;
 const expireAfter = 120_000;
 const cooldown = 1_000;
 const maximumEntries = 64;
 const maximumBytes = 32 * 1024 * 1024;
-
-function sameProbe(left: Probe, right: Probe): boolean {
-  return (
-    left.identity === right.identity &&
-    left.generation === right.generation &&
-    left.watermark === right.watermark &&
-    left.lifetime === right.lifetime
-  );
-}
-
-function isProbe(value: unknown): value is Probe {
-  return (
-    record(value) &&
-    typeof value.identity === "string" &&
-    typeof value.generation === "number" &&
-    typeof value.watermark === "string" &&
-    typeof value.lifetime === "string" &&
-    (value.taskExists === undefined || typeof value.taskExists === "boolean")
-  );
-}
-
-function isProjection(value: unknown): value is { value: Dto; anchors: Anchor[] } {
-  return (
-    record(value) &&
-    record(value.value) &&
-    Array.isArray(value.anchors) &&
-    value.anchors.every(
-      (anchor) =>
-        Array.isArray(anchor) && anchor.length === 2 && anchor.every((item) => typeof item === "string"),
-    )
-  );
-}
 
 /** Cache complete snapshots by physical binding and publish only after rechecking their inputs. */
 export class ReadModel {
@@ -100,7 +61,12 @@ export class ReadModel {
 
   constructor(
     private readonly verify: (bound: BoundInstance) => void,
-    private readonly notify: (instanceId: string, resource: string, taskId?: string) => void,
+    private readonly notify: (
+      instanceId: string,
+      resource: string,
+      taskId: string | undefined,
+      refreshedAt: string,
+    ) => void,
     private readonly identityChanged: (instanceId: string) => void = () => {},
     entry = resolve(import.meta.dir, "../http/server.ts"),
   ) {
@@ -218,14 +184,13 @@ export class ReadModel {
       throw unavailable();
   }
 
-  private refresh(entry: Entry, probe: Probe, version: string, automatic = false): Promise<void> {
+  private refresh(entry: Entry, probe: Probe, version: string): Promise<void> {
     if (entry.pending) return entry.pending;
     if (entry.retryAt > Date.now()) return Promise.resolve();
     entry.retryDrift = false;
     const { scope, resource, params } = entry;
     const paths = [...entry.anchors];
     const fileVersion = anchorVersion(paths);
-    if (this.version(entry, probe) !== version) entry.retryDrift = true;
     const versionForCache = JSON.stringify([
       probe,
       anchorVersion(fixedAnchors(scope.bound.instance.root)),
@@ -234,6 +199,7 @@ export class ReadModel {
     entry.pending = (async () => {
       try {
         this.retained(entry);
+        if (this.version(entry, probe) !== version) throw new InputDrift();
         const binding = JSON.stringify([scope.key, probe.identity]);
         const result = await this.job(
           scope,
@@ -254,8 +220,7 @@ export class ReadModel {
           anchorVersion(paths) !== fileVersion ||
           !anchorsStable(result.anchors)
         ) {
-          entry.retryDrift = !automatic;
-          throw unavailable();
+          throw new InputDrift();
         }
         entry.anchors = new Set(result.anchors.map(([path]) => path));
         const nextJson = JSON.stringify(result.value);
@@ -263,25 +228,35 @@ export class ReadModel {
           !entry.value ||
           entry.failed !== undefined ||
           entry.staleObserved ||
-          JSON.stringify(entry.value) !== nextJson;
+          semanticJson(resource, entry.value) !== semanticJson(resource, result.value);
         entry.value = result.value;
         entry.bytes = Buffer.byteLength(nextJson);
         entry.version = this.version(entry, current);
-        entry.refreshed = Date.now();
+        entry.refreshed = Math.max(Date.now(), (entry.refreshed ?? 0) + 1);
         entry.failed = undefined;
         entry.staleObserved = false;
         entry.retryAt = 0;
-        if (changed)
+        if (changed && resource !== "workspace" && resource !== "home")
           this.notify(
             scope.bound.instance.id,
             resource,
             typeof params.taskId === "string" ? params.taskId : undefined,
+            new Date(entry.refreshed).toISOString(),
           );
       } catch (error) {
         entry.failed = error;
+        entry.retryDrift = error instanceof InputDrift;
+        for (const item of scope.entries.values())
+          if (item === entry || resource === "blueprint") item.combinedObserved = true;
         entry.retryAt = Date.now() + cooldown;
       } finally {
         entry.pending = undefined;
+        if (
+          this.scopes.get(scope.key) === scope &&
+          !entry.failed &&
+          (resource === "home" || resource === "workspace" || resource === "blueprint")
+        )
+          this.publishCombinations(scope);
         this.trim(entry);
       }
     })();
@@ -308,26 +283,50 @@ export class ReadModel {
     return result.value;
   }
 
+  private publishCombinations(scope: Scope): void {
+    const health = scope.entries.get(JSON.stringify(["blueprint", {}]));
+    if (!scope.probe || !health?.value || this.stale(health, this.version(health, scope.probe))) return;
+    for (const entry of scope.entries.values()) {
+      if (
+        (entry.resource !== "home" && entry.resource !== "workspace") ||
+        !entry.value ||
+        this.stale(entry, this.version(entry, scope.probe))
+      )
+        continue;
+      const previous = entry.combined;
+      if (previous?.task === entry.value && previous.blueprint === health.value) continue;
+      const next = combine(entry.resource, entry.value, health.value, previous);
+      entry.combined = next;
+      if (
+        !previous ||
+        entry.combinedObserved ||
+        JSON.stringify(previous.value) !== JSON.stringify(next.value)
+      )
+        this.notify(
+          scope.bound.instance.id,
+          entry.resource,
+          undefined,
+          new Date(next.refreshed).toISOString(),
+        );
+      entry.combinedObserved = false;
+    }
+  }
+
   private overlay(scope: Scope, resource: ProjectionResource, value: Snapshot): Snapshot {
     if (resource !== "home" && resource !== "workspace") return value;
+    const entry = this.entry(scope, resource, {});
     const health = this.entry(scope, "blueprint", {});
-    const healthStale = !scope.probe || this.stale(health, this.version(health, scope.probe));
-    if (healthStale) health.staleObserved = true;
-    const refreshed = value.freshness.refreshed_at;
-    const healthRefreshed = health.refreshed === undefined ? null : new Date(health.refreshed).toISOString();
-    const freshness = {
-      stale: value.freshness.stale || healthStale,
-      refreshing: value.freshness.refreshing || !!health.pending,
-      refreshed_at:
-        refreshed && healthRefreshed ? (refreshed > healthRefreshed ? refreshed : healthRefreshed) : null,
-    };
-    if (!health.value) return { ...value, freshness };
-    const blueprint = health.value as unknown as Blueprint;
+    const stale =
+      value.freshness.stale || !scope.probe || this.stale(health, this.version(health, scope.probe));
+    if (stale) entry.combinedObserved = true;
+    const combined = entry.combined;
     return {
-      ...value,
-      health: blueprintHealth(blueprint),
-      ...(resource === "workspace" ? { blueprint: lightBlueprint(blueprint) } : {}),
-      freshness,
+      ...(combined?.value ?? value),
+      freshness: {
+        stale: stale || !combined,
+        refreshing: value.freshness.refreshing || !!health.pending,
+        refreshed_at: combined ? new Date(combined.refreshed).toISOString() : null,
+      },
     };
   }
 
@@ -388,7 +387,11 @@ export class ReadModel {
     await entry.pending;
     this.retained(entry);
     if (!entry.value) throw entry.failed ?? unavailable();
-    return this.overlay(scope, resource, this.snapshot(entry, false));
+    return this.overlay(
+      scope,
+      resource,
+      this.snapshot(entry, this.stale(entry, this.version(entry, scope.probe ?? probe))),
+    );
   }
 
   private stale(entry: Entry, version: string): boolean {
@@ -448,11 +451,10 @@ export class ReadModel {
               entry.refreshed !== undefined &&
               now - entry.refreshed >= refreshAfter))
         ) {
-          const automatic = !!entry.retryDrift;
           void this.sample(scope, typeof entry.params.taskId === "string" ? entry.params.taskId : undefined)
             .then((probe) => {
               this.retained(entry);
-              return this.refresh(entry, probe, this.version(entry, probe), automatic);
+              return this.refresh(entry, probe, this.version(entry, probe));
             })
             .catch(() => {
               entry.retryDrift = false;
@@ -469,20 +471,21 @@ export class ReadModel {
   private trim(protectedEntry?: Entry): void {
     const entries = [...this.scopes.values()].flatMap((scope) => [...scope.entries.values()]);
     let count = entries.length;
-    let bytes = entries.reduce((total, entry) => total + entry.bytes, 0);
+    let bytes = entries.reduce((total, entry) => total + entry.bytes + (entry.combined?.bytes ?? 0), 0);
     for (const entry of entries.sort((a, b) => a.accessed - b.accessed)) {
       if (count <= maximumEntries && bytes <= maximumBytes) break;
       if (entry.pending || entry === protectedEntry) continue;
       entry.scope.entries.delete(JSON.stringify([entry.resource, entry.params]));
       count--;
-      bytes -= entry.bytes;
+      bytes -= entry.bytes + (entry.combined?.bytes ?? 0);
     }
   }
 
-  invalidate(): void {
-    this.generation++;
-    this.scopes.clear();
-    this.scheduler.invalidate();
+  invalidate(instanceId?: string): void {
+    if (instanceId === undefined) this.generation++;
+    for (const [key, scope] of this.scopes)
+      if (instanceId === undefined || scope.bound.instance.id === instanceId) this.scopes.delete(key);
+    this.scheduler.invalidate(instanceId);
   }
 
   close(): void {

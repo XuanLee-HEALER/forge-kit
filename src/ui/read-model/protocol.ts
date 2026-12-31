@@ -1,3 +1,6 @@
+import type { Anchor } from "./anchors";
+import type { Dto } from "./snapshot";
+import { InputDrift } from "../projections/ledger-reader";
 import { isAbsolute, normalize } from "node:path";
 import type { Instance } from "../../instance-registry/registry";
 import { validTaskId } from "../http/artifacts";
@@ -41,7 +44,14 @@ export type Job = {
   instance?: Instance;
   params: Params;
 };
-type Failure = { status: number; code: string; message: string; retryable: boolean; scope?: ErrorScope };
+type Failure = {
+  status: number;
+  code: string;
+  message: string;
+  retryable: boolean;
+  scope?: ErrorScope;
+  drift?: true;
+};
 export type Reply =
   | { id: number; generation: number; resource: Resource; ok: true; value: unknown }
   | { id: number; generation: number; resource: Resource; ok: false; failure: Failure };
@@ -149,6 +159,7 @@ export function validReply(value: unknown): value is Reply {
     typeof failure.code === "string" &&
     typeof failure.message === "string" &&
     typeof failure.retryable === "boolean" &&
+    (failure.drift === undefined || failure.drift === true) &&
     (failure.scope === undefined ||
       ["instance", "task", "session", "resource"].includes(String(failure.scope)))
   );
@@ -171,10 +182,12 @@ export function failureReply(error: unknown): Failure {
     message: safe.message,
     retryable: safe.retryable,
     scope: safe.scope,
+    ...(error instanceof InputDrift ? { drift: true } : {}),
   };
 }
 
 export function fromFailure(failure: Failure): UiError {
+  if (failure.drift) return new InputDrift();
   return new UiError(failure.status, failure.code, failure.message, failure.retryable, failure.scope);
 }
 
@@ -206,5 +219,45 @@ export function validDirectResult(resource: DirectResource, value: unknown): boo
         Array.isArray(header) && header.length === 2 && header.every((part) => typeof part === "string"),
     ) &&
     typeof value.body === "string"
+  );
+}
+
+export type Probe = {
+  identity: string;
+  generation: number;
+  watermark: string;
+  lifetime: string;
+  taskExists?: boolean;
+};
+
+export function sameProbe(left: Probe, right: Probe): boolean {
+  return (
+    left.identity === right.identity &&
+    left.generation === right.generation &&
+    left.watermark === right.watermark &&
+    left.lifetime === right.lifetime
+  );
+}
+
+export function isProbe(value: unknown): value is Probe {
+  return (
+    record(value) &&
+    typeof value.identity === "string" &&
+    typeof value.generation === "number" &&
+    typeof value.watermark === "string" &&
+    typeof value.lifetime === "string" &&
+    (value.taskExists === undefined || typeof value.taskExists === "boolean")
+  );
+}
+
+export function isProjection(value: unknown): value is { value: Dto; anchors: Anchor[] } {
+  return (
+    record(value) &&
+    record(value.value) &&
+    Array.isArray(value.anchors) &&
+    value.anchors.every(
+      (anchor) =>
+        Array.isArray(anchor) && anchor.length === 2 && anchor.every((item) => typeof item === "string"),
+    )
   );
 }

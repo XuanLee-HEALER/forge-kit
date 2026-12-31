@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { pruneRegistry, readRegistrySnapshot } from "../../instance-registry/registry";
 import { UiError } from "../http/http-error";
 import { backgroundResponse } from "../http/background-response";
+import { InputDrift } from "../projections/ledger-reader";
 import { LedgerProbe } from "../projections/ledger-probe";
 import { MaterializeCache, materialize, type MaterializeParams } from "../projections/materialize";
 import { ProjectionInputs } from "../projections/projection-witness";
@@ -15,7 +16,6 @@ import {
   type Reply,
   failureReply,
   projectionResources,
-  unavailable,
   validJob,
 } from "./protocol";
 
@@ -84,7 +84,7 @@ async function execute(job: Job): Promise<unknown> {
       value = observed.collect(() => materialize(instance, resource, params, new MaterializeCache()));
     }
     const anchors = [...new Set([...fixedAnchors(instance.root), ...observed.anchorPaths()])].map(anchor);
-    if (!observed.unstable().stable || !anchorsStable(anchors)) throw unavailable();
+    if (!observed.unstable().stable || !anchorsStable(anchors)) throw new InputDrift();
     return { value, anchors };
   }
   if (job.resource === "notices") return readNoticeBaseline(instance.root, job.params);

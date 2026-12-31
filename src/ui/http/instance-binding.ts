@@ -47,53 +47,57 @@ function rootBinding(instance: Instance): { binding: string; database?: string }
 export type BoundInstance = { instance: Instance; binding: string; revision: string; database?: string };
 
 export class InstanceBindings {
-  private revision: string | undefined;
-  private readonly knownRoots = new Map<string, string>();
+  private generation = 0;
+  private readonly knownRoots = new Map<string, { signature: string; revision: string }>();
 
   constructor(
     private readonly path: string,
     private readonly preview: Instance | undefined,
-    private readonly invalidate: () => void,
+    private readonly invalidate: (id?: string) => void,
   ) {}
-
-  private reset(revision?: string): void {
-    this.revision = revision;
-    this.knownRoots.clear();
-    this.invalidate();
-  }
 
   private load() {
     try {
       const snapshot = instanceSnapshot(this.path, this.preview);
-      if (this.revision !== snapshot.revision) this.reset(snapshot.revision);
+      const current = new Set(snapshot.instances.map(({ id }) => id));
+      for (const id of this.knownRoots.keys()) {
+        if (!current.has(id)) {
+          this.knownRoots.delete(id);
+          this.invalidate(id);
+        }
+      }
       return snapshot;
     } catch (error) {
-      this.reset();
+      this.knownRoots.clear();
+      this.invalidate();
       throw error;
     }
   }
 
-  private bind(instance: Instance, revision: string): BoundInstance {
+  private bind(instance: Instance): BoundInstance {
     const { binding, database } = rootBinding(instance);
-    const signature = JSON.stringify([binding, database]);
+    const signature = JSON.stringify([binding, database, instance.name]);
     const previous = this.knownRoots.get(instance.id);
-    if (previous && previous !== signature) this.invalidate();
-    this.knownRoots.set(instance.id, signature);
+    if (previous?.signature === signature)
+      return { instance, binding, revision: previous.revision, database };
+    const revision = String(++this.generation);
+    this.knownRoots.set(instance.id, { signature, revision });
+    if (previous) this.invalidate(instance.id);
     return { instance, binding, revision, database };
   }
 
   /** Preserve the registration order, including offline roots. */
   list(): BoundInstance[] {
-    const { instances, revision } = this.load();
-    return instances.map((instance) => this.bind(instance, revision));
+    const { instances } = this.load();
+    return instances.map((instance) => this.bind(instance));
   }
 
   /** Resolve only the requested registration after the fixed registry is validated. */
   get(id: string): BoundInstance {
-    const { instances, revision } = this.load();
+    const { instances } = this.load();
     const instance = instances.find((candidate) => candidate.id === id);
     if (!instance) throw notFound("The instance is not registered.", "instance");
-    return this.bind(instance, revision);
+    return this.bind(instance);
   }
 
   /** Refuse to publish across a registration change or a physical root replacement. */
