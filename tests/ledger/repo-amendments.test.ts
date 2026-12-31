@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { captureEvidence } from "../../src/ledger/archive-facts/summary-evidence";
+import {
+  captureEvidence,
+  type Evidence,
+  type StageResult,
+} from "../../src/ledger/archive-facts/summary-evidence";
 import { deliveryStart } from "../../src/ledger/archive/summary-stage-results";
+import { stageClassifier } from "../../src/ledger/archive/summary-stages";
 import { Ledger } from "../../src/ledger/ledger";
 import { previewInstance } from "../../src/instance-registry/registry";
 import { startUiServer } from "../../src/ui/http/server";
@@ -419,7 +424,10 @@ test(
           )!;
           expect(repair.event.sha).toBe(b2);
           expect(repair.meta.review_floor_seq).toBe(initial);
-          expect(deliveryStart(results, closed, frozen, freezes, next, "local")).toBeDefined();
+          const bindings = evidence.reviewBindings;
+          expect(bindings.has(initial)).toBe(true);
+          expect(bindings.has(next)).toBe(true);
+          expect(deliveryStart(results, closed, frozen, freezes, next, "local", bindings)).toBeDefined();
           expect(
             deliveryStart(
               results.filter((result) => result !== repair),
@@ -428,6 +436,7 @@ test(
               freezes,
               next,
               "local",
+              bindings,
             ),
           ).toBeUndefined();
           expect(
@@ -440,8 +449,26 @@ test(
               freezes,
               next,
               "local",
+              bindings,
             ),
           ).toBeUndefined();
+          // Equal, but forged, watermarks on both receipts must fail the historical issuance binding.
+          expect(
+            deliveryStart(
+              results.map((result) =>
+                result === repair || result.event.seq === issue
+                  ? { ...result, meta: { ...result.meta, review_floor_seq: 0 } }
+                  : result,
+              ),
+              closed,
+              frozen,
+              freezes,
+              next,
+              "local",
+              bindings,
+            ),
+          ).toBeUndefined();
+          expectArchivedRepairClassification(evidence, repair.event.seq, issue);
         } finally {
           ledger.closeDb();
         }
@@ -451,3 +478,51 @@ test(
   },
   timeout,
 );
+
+/** Give actual persisted events distinct execution windows while preserving their sequence, bindings and close gate. */
+function expectArchivedRepairClassification(evidence: Evidence, repairSeq: number, issueSeq: number) {
+  const closed = evidence.events.find((event) => event.event_type === "TASK_CLOSED")!;
+  const closeTime = Date.parse(closed.ts);
+  const recorded = (seq: number) => closeTime - (closed.seq - seq) * 1_000;
+  const eventTime = (event: StageResult["event"]) => ({
+    ...event,
+    ts: new Date(recorded(event.seq)).toISOString(),
+  });
+  const timed = <T extends StageResult>(result: T): T => ({
+    ...result,
+    event: eventTime(result.event),
+    meta: {
+      ...result.meta,
+      started_at: recorded(result.event.seq) - 200,
+      completed_at: recorded(result.event.seq) - 100,
+      ended_at: recorded(result.event.seq) - 100,
+    },
+  });
+  const fixture = {
+    ...evidence,
+    events: evidence.events.map(eventTime),
+    reviews: evidence.reviews.map(timed),
+    receipts: evidence.receipts.map(timed),
+    manual: evidence.manual.map(timed),
+  };
+  const classify = (reviews: Evidence["reviews"], from: number, to: number) =>
+    stageClassifier({ ...fixture, reviews }, [], {}, closeTime)(to, from, "main");
+  const probe = closeTime - 50;
+  expect(classify(fixture.reviews, probe - 10, probe)).toBe("ship");
+  expect(classify(fixture.reviews, recorded(issueSeq) - 180, recorded(issueSeq) - 120)).toBe("review");
+  const repair = fixture.reviews.find((result) => result.event.seq === repairSeq)!;
+  for (const invalid of [
+    { ...repair, summary: "Repair without an issue reference" },
+    {
+      ...repair,
+      event: {
+        ...repair.event,
+        repo: fixture.reviews.find((r) => r.event.repo !== repair.event.repo)!.event.repo,
+      },
+    },
+    { ...repair, meta: { ...repair.meta, review_floor_seq: -1 } },
+  ]) {
+    const reviews = fixture.reviews.map((result) => (result === repair ? invalid : result));
+    expect(classify(reviews, probe - 10, probe)).toBe("unclassified");
+  }
+}
