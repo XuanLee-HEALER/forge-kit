@@ -1,6 +1,14 @@
 import { instanceHref, taskHref } from "../client";
 import { timestamp } from "../components";
-import { FreshnessNote, HealthSummary, numberText, Placeholder, TableFrame, TaskNodes } from "./shared";
+import {
+  diagnosticText,
+  FreshnessNote,
+  HealthSummary,
+  numberText,
+  Placeholder,
+  TableFrame,
+  TaskNodes,
+} from "./shared";
 import type { HomeData, HomeInstance } from "./types";
 
 function InstanceMatrix({ instance }: { instance: HomeInstance }) {
@@ -30,13 +38,13 @@ function InstanceMatrix({ instance }: { instance: HomeInstance }) {
         </div>
       </header>
       <div className="telemetry-instance-health">
-        <HealthSummary health={instance.health} />
+        <HealthSummary health={instance.health} root={instance.root} />
         <FreshnessNote freshness={instance.freshness} />
       </div>
       {instance.active_tasks == null ? (
         <Placeholder>
           {instance.online === false ? "工作台离线" : "工作台暂不可用"} ·{" "}
-          {instance.unavailable_reason ?? "等待数据刷新"}
+          {diagnosticText(instance.root, instance.health.top_issue?.message ?? "等待数据刷新")}
         </Placeholder>
       ) : instance.active_tasks.length === 0 ? (
         <Placeholder>暂无活动任务</Placeholder>

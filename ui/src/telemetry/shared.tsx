@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { redactArchivedUiValue } from "../../../src/instance-registry/response-redaction";
 import { timestamp } from "../components";
 import type { Freshness, Health, Nodes } from "./types";
 
@@ -77,7 +78,16 @@ export function FreshnessNote({ freshness }: { freshness: Freshness }) {
   );
 }
 
-export function HealthSummary({ health }: { health: Health }) {
+/** Mask local absolute paths in display text while retaining workbench-relative diagnostic context. */
+export function diagnosticText(root: string, message: string) {
+  const relative =
+    root.length > 1
+      ? message.replaceAll(root + "/", "[workbench] ").replaceAll(root, "[workbench]")
+      : message;
+  return redactArchivedUiValue(root, relative);
+}
+
+export function HealthSummary({ health, root }: { health: Health; root: string }) {
   return (
     <div className="telemetry-health">
       <Signal value={health.status} />
@@ -101,7 +111,7 @@ export function HealthSummary({ health }: { health: Health }) {
       </span>
       {health.top_issue && (
         <span className="telemetry-issue" data-tone={tones[health.top_issue.level] ?? "neutral"}>
-          <strong>{health.top_issue.check}</strong> {health.top_issue.message}
+          <strong>{health.top_issue.check}</strong> {diagnosticText(root, health.top_issue.message)}
         </span>
       )}
     </div>
@@ -120,19 +130,27 @@ export function Disclosure({
   open,
   onToggle,
   label,
+  panel,
   summary,
   children,
 }: {
   open: boolean;
   onToggle: () => void;
   label: string;
+  panel?: string;
   summary?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <section className="telemetry-panel">
       <div className="telemetry-disclosure-header">
-        <button className="telemetry-disclosure" type="button" aria-expanded={open} onClick={onToggle}>
+        <button
+          className="telemetry-disclosure"
+          data-panel={panel}
+          type="button"
+          aria-expanded={open}
+          onClick={onToggle}
+        >
           <span aria-hidden="true" className="telemetry-chevron">
             {open ? "⌄" : "›"}
           </span>

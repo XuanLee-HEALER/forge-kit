@@ -243,18 +243,19 @@ export function Workspace({
       </header>
       <Disclosure
         label="配置与健康"
+        panel="blueprint"
         open={blueprintOpen}
         onToggle={() => setBlueprintOpen((open) => !open)}
         summary={
           <div className="telemetry-config-summary">
-            <HealthSummary health={data.health} />
+            <HealthSummary health={data.health} root={data.instance.root} />
             <span className="telemetry-subtle">
               登记仓 {numberText(repos?.length)} · 已配置扩展 {numberText(configured)}
             </span>
           </div>
         }
       >
-        <Blueprint instanceId={instanceId} live={live} />
+        <Blueprint instanceId={instanceId} root={data.instance.root} live={live} />
       </Disclosure>
       <AttentionBar attention={data.attention} instanceId={instanceId} />
       <section className="telemetry-panel">

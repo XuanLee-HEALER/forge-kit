@@ -1,7 +1,16 @@
+import { redactArchivedUiValue } from "../../../src/instance-registry/response-redaction";
 import { instanceApi, taskHref, useResource } from "../client";
 import { ResourceView } from "../components";
 import type { useLive } from "../realtime";
-import { bytesText, FreshnessNote, numberText, Placeholder, Signal, TableFrame } from "./shared";
+import {
+  bytesText,
+  diagnosticText,
+  FreshnessNote,
+  numberText,
+  Placeholder,
+  Signal,
+  TableFrame,
+} from "./shared";
 import type { BlueprintData } from "./types";
 
 function ListValue({ values }: { values: string[] }) {
@@ -77,7 +86,7 @@ function Repositories({ repositories }: Pick<BlueprintData, "repositories">) {
   );
 }
 
-function Extensions({ extensions }: Pick<BlueprintData, "extensions">) {
+function Extensions({ extensions, root }: Pick<BlueprintData, "extensions"> & { root: string }) {
   return (
     <section className="telemetry-block">
       <h3>扩展矩阵</h3>
@@ -103,7 +112,9 @@ function Extensions({ extensions }: Pick<BlueprintData, "extensions">) {
                   <td>
                     <details>
                       <summary>查看配置值</summary>
-                      <pre className="telemetry-config-value">{JSON.stringify(value.value, null, 2)}</pre>
+                      <pre className="telemetry-config-value">
+                        {JSON.stringify(redactArchivedUiValue(root, value.value), null, 2)}
+                      </pre>
                     </details>
                   </td>
                 </tr>
@@ -116,7 +127,7 @@ function Extensions({ extensions }: Pick<BlueprintData, "extensions">) {
   );
 }
 
-function Diagnostics({ instanceId, data }: { instanceId: string; data: BlueprintData }) {
+function Diagnostics({ instanceId, data, root }: { instanceId: string; data: BlueprintData; root: string }) {
   const { hooks_trust, issues, verification_hygiene, runs } = data;
   return (
     <section className="telemetry-block">
@@ -151,7 +162,7 @@ function Diagnostics({ instanceId, data }: { instanceId: string; data: Blueprint
             <li key={`${issue.check}:${i}`}>
               <Signal value={issue.level} />
               <strong>{issue.check}</strong>
-              <span>{issue.message}</span>
+              <span>{diagnosticText(root, issue.message)}</span>
             </li>
           ))}
         </ul>
@@ -171,8 +182,8 @@ function Diagnostics({ instanceId, data }: { instanceId: string; data: Blueprint
                 <span className="telemetry-mono">
                   {item.repo} {item.stage}
                 </span>
-                <p>{item.reason}</p>
-                <p className="telemetry-subtle">{item.suggestion}</p>
+                <p>{diagnosticText(root, item.reason)}</p>
+                <p className="telemetry-subtle">{diagnosticText(root, item.suggestion)}</p>
               </div>
             </li>
           ))}
@@ -219,7 +230,15 @@ function Diagnostics({ instanceId, data }: { instanceId: string; data: Blueprint
   );
 }
 
-export function Blueprint({ instanceId, live }: { instanceId: string; live: ReturnType<typeof useLive> }) {
+export function Blueprint({
+  instanceId,
+  live,
+  root,
+}: {
+  instanceId: string;
+  live: ReturnType<typeof useLive>;
+  root: string;
+}) {
   const read = useResource<BlueprintData>(
     `${instanceApi(instanceId)}/blueprint`,
     live.revision(["instance.health", "ledger.milestone"]),
@@ -231,8 +250,8 @@ export function Blueprint({ instanceId, live }: { instanceId: string; live: Retu
         <>
           <FreshnessNote freshness={data.freshness} />
           <Repositories repositories={data.repositories} />
-          <Extensions extensions={data.extensions} />
-          <Diagnostics instanceId={instanceId} data={data} />
+          <Extensions extensions={data.extensions} root={root} />
+          <Diagnostics instanceId={instanceId} data={data} root={root} />
         </>
       )}
     </ResourceView>
