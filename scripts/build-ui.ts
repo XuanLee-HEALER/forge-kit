@@ -1,5 +1,3 @@
-import tailwind from "@tailwindcss/postcss";
-import postcss from "postcss";
 import { lstatSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -72,6 +70,10 @@ export async function buildUi(root: string, dist: string): Promise<void> {
 /** Bundle local stylesheet imports into a single nonempty browser stylesheet. */
 async function compileStyles(ui: string): Promise<string> {
   const from = join(ui, "src/styles.css");
+  const [{ default: tailwind }, { default: postcss }] = await Promise.all([
+    import("@tailwindcss/postcss"),
+    import("postcss"),
+  ]);
   const source = await Bun.file(from).text();
   const result = await postcss([tailwind({ base: ui, optimize: true })]).process(source, { from });
   if (!result.css.trim()) throw new Error("UI CSS build failed: Empty CSS asset");
