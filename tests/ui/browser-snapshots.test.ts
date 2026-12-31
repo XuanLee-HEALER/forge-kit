@@ -881,7 +881,18 @@ test("T05 rejects a superseded archive search and preserves filters across visib
     await observedSource(page, "open", stream);
     const archiveCalls = () => traffic.paths.filter((url) => url.pathname === api + "/archived");
     expect(archiveCalls()).toEqual([]);
+    const firstArchive = proxy.hold(api + "/archived?limit=20&cursor=0", false, (reply) => {
+      reply.status = 503;
+      reply.body = JSON.stringify({
+        error: { code: "ledger_busy", message: "Fixture archive busy", retryable: true },
+      });
+    });
     await disclosure.click();
+    await replyWithin(firstArchive.arrived, "initial archive failure");
+    await firstArchive.release();
+    const archiveError = alert(page, "Fixture archive busy");
+    await archiveError.waitFor();
+    await archiveError.getByRole("button", { name: "重试", ...exact }).click();
     const query = page.getByRole("searchbox", { name: "搜索归档任务", exact: true });
     const status = page.getByRole("combobox", { name: "归档状态", exact: true });
     await show(page, "Fixture latest archive");

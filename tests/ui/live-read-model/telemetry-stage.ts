@@ -68,15 +68,78 @@ async function contrast(c: Checks, locator: Locator, evidence: Record<string, un
   );
 }
 /** Retain synthetic route metadata and error categories, including every error occurrence. */
-export function traffic(page: Page) {
+export async function traffic(page: Page) {
   const requests: { id: number; at: number; method: string; path: string; query: string }[] = [];
   const responses: { id: number; at: number; path: string; status: number }[] = [];
   const errors: { kind: string; category: string; requestId?: number }[] = [];
   const requestIds = new WeakMap<Request, number>();
+  const outstanding = new Set<number>();
+  const cancellations: { requestId: number; reason: string }[] = [];
+  const starts: { token: string; path: string; requestId?: number; source: boolean }[] = [];
+  await page.addInitScript(() => {
+    const prefix = "fixture-network-lifecycle";
+    const documentId = crypto.randomUUID();
+    let sequence = 0;
+    const emit = (kind: string, token: string, path: string) =>
+      console.debug(prefix, JSON.stringify({ kind, token, path }));
+    const nativeFetch = window.fetch;
+    const observedFetch: typeof window.fetch = Object.assign(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+        const path = url.pathname + url.search;
+        const token = `${documentId}:${++sequence}`;
+        const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+        if (url.origin === location.origin && url.pathname.startsWith("/api/")) {
+          emit("fetch", token, path);
+          signal?.addEventListener("abort", () => emit("abort", token, path), { once: true });
+        }
+        return nativeFetch(input, init);
+      },
+      { preconnect: nativeFetch.preconnect },
+    );
+    window.fetch = observedFetch;
+    const Native = window.EventSource;
+    window.EventSource = class extends Native {
+      constructor(input: string | URL, init?: EventSourceInit) {
+        super(input, init);
+        const url = new URL(input, location.href);
+        const path = url.pathname + url.search;
+        const token = `${documentId}:${++sequence}`;
+        emit("source", token, path);
+        const close = this.close.bind(this);
+        this.close = () => {
+          emit("close", token, path);
+          close();
+        };
+      }
+    };
+  });
+  page.on("console", (message) => {
+    const prefix = "fixture-network-lifecycle ";
+    if (message.type() !== "debug" || !message.text().startsWith(prefix)) return;
+    const { kind, token, path } = JSON.parse(message.text().slice(prefix.length));
+    if (kind === "fetch" || kind === "source") starts.push({ token, path, source: kind === "source" });
+    else {
+      const start = starts.find((entry) => entry.token === token);
+      if (start?.requestId !== undefined)
+        cancellations.push({
+          requestId: start.requestId,
+          reason: kind === "abort" ? "fetch signal aborted" : "EventSource.close",
+        });
+    }
+  });
   page.on("request", (request) => {
     const url = new URL(request.url());
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame())
+      for (const requestId of outstanding) cancellations.push({ requestId, reason: "document navigation" });
     if (url.pathname.startsWith("/api/")) {
       const id = requests.length;
+      outstanding.add(id);
+      const path = url.pathname + url.search;
+      const start =
+        starts.find((entry) => entry.path === path && entry.requestId === undefined) ??
+        starts.findLast((entry) => entry.path === path && entry.source);
+      if (start) start.requestId = id;
       requestIds.set(request, id);
       requests.push({
         id,
@@ -86,6 +149,10 @@ export function traffic(page: Page) {
         query: url.search,
       });
     }
+  });
+  page.on("requestfinished", (request) => {
+    const id = requestIds.get(request);
+    if (id !== undefined) outstanding.delete(id);
   });
   page.on("response", (response) => {
     const url = new URL(response.url());
@@ -107,17 +174,36 @@ export function traffic(page: Page) {
       });
   });
   page.on("pageerror", (error) => errors.push({ kind: "pageerror", category: error.name }));
-  page.on("requestfailed", (request) =>
+  page.on("requestfailed", (request) => {
+    const id = requestIds.get(request);
+    if (id !== undefined) outstanding.delete(id);
     errors.push({
       kind: "requestfailed",
       category: request.failure()?.errorText ?? "network failure",
-      requestId: requestIds.get(request),
-    }),
-  );
+      requestId: id,
+    });
+  });
   return {
     requests,
     responses,
     errors,
+    cancellations,
+    async close() {
+      for (const requestId of outstanding) cancellations.push({ requestId, reason: "test page teardown" });
+      await page.close();
+    },
+    assertCancellations(c: Checks, label: string) {
+      const failures = errors.filter((error) => error.kind === "requestfailed");
+      for (const error of failures) {
+        const check = label + " cancellation evidence " + error.requestId;
+        if (
+          error.category === "net::ERR_ABORTED" &&
+          cancellations.some((entry) => entry.requestId === error.requestId)
+        )
+          c.passed.push(check);
+        else c.failed.push(check);
+      }
+    },
     boundary(
       c: Checks,
       label: string,
@@ -214,7 +300,7 @@ export async function telemetryStage(
   const height = width === 1440 ? 900 : 768;
   await withBrowser(f, c, { viewport: { width, height }, colorScheme: "dark" }, async (browser, context) => {
     const page = await context.newPage();
-    const log = traffic(page);
+    const log = await traffic(page);
     const evidence: Record<string, unknown> = {
       width,
       height,
@@ -538,9 +624,11 @@ export async function telemetryStage(
       } catch {
         c.exceptions.push("browser protocol cleanup");
       }
+      await log.close();
       if (log.errors.some((e) => e.kind !== "requestfailed"))
         c.failed.push("T02/T07 unexpected console/page errors");
       else c.passed.push("T02/T07 zero console/page errors");
+      log.assertCancellations(c, "T02/T07");
     }
   }).finally(checkIntegrity);
 }

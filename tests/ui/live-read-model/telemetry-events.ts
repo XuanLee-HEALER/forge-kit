@@ -13,7 +13,7 @@ export async function telemetryEvents(f: Fixture, c: Checks) {
   await f.start();
   await withBrowser(f, c, {}, async (browser, context) => {
     const page = await context.newPage();
-    const log = traffic(page);
+    const log = await traffic(page);
     const cdp = await context.newCDPSession(page);
     const frames: {
       at: number;
@@ -338,15 +338,15 @@ export async function telemetryEvents(f: Fixture, c: Checks) {
         c.assert("T08 recovered alpha hint cleared", !(await unavailableHint.isVisible()));
         log.boundary(c, "T08 entire L0", 0, ["/api/home"]);
       } finally {
+        await cdp.detach();
+        await log.close();
         if (log.errors.some((e) => e.kind !== "requestfailed"))
           c.failed.push("T08 unexpected console/page errors");
         else c.passed.push("T08 zero console/page errors");
-        if (log.errors.some((e) => e.kind === "requestfailed"))
-          c.failed.push("T08 unexpected request failure");
-        else c.passed.push("T08 zero request failures");
+        log.assertCancellations(c, "T08");
       }
     } finally {
-      await cdp.detach();
+      if (!page.isClosed()) await log.close();
     }
   });
 }
