@@ -13,7 +13,7 @@ export interface EngineeringRules {
   preferences: (EngineeringRule & { enabled: boolean })[];
 }
 
-/** Extract stable rule IDs and text from the bundled standards document in declaration order. */
+/** Read stable rule IDs and text in declaration order from the authoritative Core standards document. */
 export function defaultEngineeringRules(): EngineeringRules {
   const headings = ["Engineering Invariants", "Implementation Preferences", "Baseline Conventions"];
   const sections: EngineeringRule[][] = [[], []];
