@@ -13,6 +13,8 @@ export function SpecSection({
   openDig: (target: DigTarget) => void;
   stage?: Stage;
 }) {
+  const unchecked = spec?.drift_detected !== true && stage?.state !== "pass";
+  const driftUnknown = stage?.state === "not_applicable" ? "不适用" : "未核验";
   return (
     <Section
       id="spec"
@@ -51,7 +53,9 @@ export function SpecSection({
             <Fact
               name="漂移"
               value={
-                spec.drift_detected == null ? null : (
+                unchecked ? (
+                  driftUnknown
+                ) : spec.drift_detected == null ? null : (
                   <Status value={spec.drift_detected ? "warning" : "healthy"} />
                 )
               }
@@ -60,11 +64,11 @@ export function SpecSection({
           <div className="pipeline-pair">
             <div>
               <h3>规格文件漂移</h3>
-              <TextList items={spec.drifted_files} empty="无漂移文件" />
+              <TextList items={spec.drifted_files} empty={unchecked ? driftUnknown : "无漂移文件"} />
             </div>
             <div>
               <h3>锁定测试漂移</h3>
-              <TextList items={spec.drifted_locked_tests} empty="无漂移测试" />
+              <TextList items={spec.drifted_locked_tests} empty={unchecked ? driftUnknown : "无漂移测试"} />
             </div>
           </div>
           {spec.repos == null ? (

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { InteractionDetails } from "../interaction-state";
 import { GateStatus, State, timestamp } from "../components";
 import type { Stage } from "../contracts";
 import type { Binding, Receipt } from "./types";
@@ -8,7 +9,7 @@ const labels: Record<string, string> = {
   fail: "失败 · fail",
   reused: "已复用 · reused",
   retried: "重试恢复 · retried",
-  waived: "豁免 · waived",
+  waived: "失败已豁免 · waived",
   blocked: "阻断 · blocked",
   incomplete: "未完成 · incomplete",
   skipped: "跳过 · skipped",
@@ -114,7 +115,12 @@ export function Section({
 export function StageEvidence({ stage, endpoint }: { stage?: Stage; endpoint?: string }) {
   if (!stage) return null;
   return (
-    <details className="pipeline-stage-evidence">
+    <InteractionDetails
+      stateKey={`workflow:gate:${stage.id}`}
+      id={`gate-${stage.id}`}
+      className="pipeline-stage-evidence gate"
+      open={stage.state === "fail" || stage.state === "insufficient"}
+    >
       <summary>
         <GateStatus id={stage.id} state={stage.state} endpoint={endpoint} /> · {stage.missing.length} 项缺口 ·
         门禁详情
@@ -127,6 +133,6 @@ export function StageEvidence({ stage, endpoint }: { stage?: Stage; endpoint?: s
           <TextList items={attachment.missing} empty="无缺口记录" />
         </div>
       ))}
-    </details>
+    </InteractionDetails>
   );
 }
