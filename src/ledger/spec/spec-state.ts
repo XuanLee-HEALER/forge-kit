@@ -1,19 +1,19 @@
-import {
-  aggregateReviewFloors,
-  reviewAmendment,
-  settleReviewFloors,
-  uniformReviewSnapshot,
-  type ReviewBinding,
-} from "./review-floors";
+import { aggregateReviewFloors, settleReviewFloors } from "./review-floors";
+import { ReviewHistory } from "./review-history";
 import { relative, resolve } from "node:path";
-import { reviewRoles, canonicalRepoPath } from "../../workbench/config";
+import { canonicalRepoPath } from "../../workbench/config";
 import type { LockedTestCoverage } from "./locked-test-membership";
 import { applyLockedTestUpdates, type AbsorbedLockUpdates } from "./locked-test-updates";
 import { scanLockedTests } from "./locked-tests";
 import { latestSpecConfirmation } from "./spec-confirmation";
 import { findSpecDocumentDrift } from "./spec-documents";
 import { readSpecOnce } from "./spec-read-scope";
-import { frozenLockShapeSql, requireFrozenLockShape, resolveLockDocuments } from "./frozen-lock-validation";
+import {
+  frozenLockShapeSql,
+  readGitlinkIdentity,
+  requireFrozenLockShape,
+  resolveLockDocuments,
+} from "./frozen-lock-validation";
 import type {
   EventRecord,
   TaskReadAccess,
@@ -80,10 +80,7 @@ function decodeFrozenPayload(root: string, json: string) {
     for (const key of Object.keys(map)) {
       let normalized: string;
       if (field === "locked_gitlinks") {
-        const tuple: unknown = JSON.parse(key);
-        if (!Array.isArray(tuple) || tuple.length !== 3 || !tuple.every((part) => typeof part === "string"))
-          throw new Error("Invalid recorded specification freeze");
-        const [repo, path, oid] = tuple;
+        const [repo, path, oid] = readGitlinkIdentity(key);
         normalized = JSON.stringify([canonicalRepo(repo), path, oid]);
       } else if (field === "locked_test_revisions") normalized = canonicalRepo(key);
       else {
@@ -146,7 +143,9 @@ export function replaySpecEvents(
   > & {
     valid: number;
   })[];
-  const reviewBindings = new Map<number, ReviewBinding>();
+  const review = new ReviewHistory(ledger.workbenchRoot, (repo) =>
+    canonicalRepoPath(ledger.workbenchRoot, repo),
+  );
   let freezeSeq: number | null = null;
   let amendSeq: number | null = null;
   let specDir: string | null = null;
@@ -166,23 +165,11 @@ export function replaySpecEvents(
   let firstFreezeSeen = false;
   let pendingAmendScopes = new Set<SpecAmendScope>();
   let pendingStaleStages = new Set<string>();
-  let reviewSnapshot = uniformReviewSnapshot(0);
-  const mounts = new Map<string, Set<string>>();
-  const mountedRepos = () =>
-    new Set([...mounts].filter(([, branches]) => branches.size).map(([repo]) => repo));
-  const pendingReviewAmendments: NonNullable<ReturnType<typeof reviewAmendment>>[] = [];
-  let invalidReviewAmendment = false;
   const floors = { lint: 0, test: 0, review: 0, fat: 0 };
   for (const row of rows) {
+    if (!lockOnly) review.apply(row);
     try {
-      if (row.event_type === "REPO_ATTACHED" || row.event_type === "REPO_DETACHED") {
-        if (lockOnly || !row.repo || !row.branch) continue;
-        const repo = canonicalRepoPath(ledger.workbenchRoot, row.repo);
-        const branches = mounts.get(repo) ?? new Set<string>();
-        if (row.event_type === "REPO_ATTACHED") branches.add(row.branch);
-        else branches.delete(row.branch);
-        mounts.set(repo, branches);
-      } else if (row.event_type === "SPEC_FROZEN") {
+      if (row.event_type === "SPEC_FROZEN") {
         if (lockOnly) requireFrozenLockShape(row.valid);
         const p = readFrozenPayload(ledger.workbenchRoot, row.payload_json);
         if (lockOnly) {
@@ -192,8 +179,6 @@ export function replaySpecEvents(
             attachedRepos,
           );
         }
-        const previous = freezeSeq === null ? undefined : reviewBindings.get(freezeSeq);
-        if (previous) previous.until = Math.min(previous.until, row.seq);
         freezeSeq = row.seq;
         specDir = p.spec_dir ?? specDir;
         specsOnly = p.specs_only === true;
@@ -212,30 +197,12 @@ export function replaySpecEvents(
             firstFreezeSeen = true;
             floors.lint = Math.max(floors.lint, row.seq);
             floors.test = Math.max(floors.test, row.seq);
-            floors.review = Math.max(floors.review, row.seq);
             floors.fat = Math.max(floors.fat, row.seq);
           } else {
             if (pendingStaleStages.has("lint")) floors.lint = Math.max(floors.lint, row.seq);
             if (pendingStaleStages.has("test")) floors.test = Math.max(floors.test, row.seq);
-            if (pendingStaleStages.has("review")) floors.review = Math.max(floors.review, row.seq);
             if (pendingStaleStages.has("fat")) floors.fat = Math.max(floors.fat, row.seq);
           }
-          const expected = settleReviewFloors(reviewSnapshot, pendingReviewAmendments, row.seq);
-          const aggregate = aggregateReviewFloors(expected, mountedRepos());
-          const valid =
-            !invalidReviewAmendment &&
-            p.review_floor_seq &&
-            reviewRoles.every((role) => p.review_floor_seq?.[role] === aggregate[role]);
-          reviewSnapshot = valid ? expected : uniformReviewSnapshot(row.seq);
-          if (!invalidReviewAmendment && (!Object.hasOwn(p, "review_floor_seq") || valid))
-            reviewBindings.set(row.seq, {
-              floor: floors.review,
-              roles: valid ? expected.defaults : undefined,
-              overrides: valid ? expected.overrides : undefined,
-              until: Number.POSITIVE_INFINITY,
-            });
-          pendingReviewAmendments.length = 0;
-          invalidReviewAmendment = false;
         }
         pendingStaleStages = new Set<string>();
         pendingAmendScopes = new Set<SpecAmendScope>();
@@ -269,20 +236,9 @@ export function replaySpecEvents(
       } else if (row.event_type === "SPEC_AMENDED") {
         const p = JSON.parse(row.payload_json) as Partial<SpecAmendedPayload>;
         amendSeq = row.seq;
-        const previous = freezeSeq === null ? undefined : reviewBindings.get(freezeSeq);
-        if (previous) previous.until = Math.min(previous.until, row.seq);
         if (p.scope && VALID_SPEC_AMEND_SCOPES.has(p.scope)) {
           amendScope = p.scope;
           pendingAmendScopes.add(p.scope);
-        }
-        if (!lockOnly) {
-          try {
-            const amendment = reviewAmendment(ledger.workbenchRoot, p, mountedRepos());
-            if (amendment) pendingReviewAmendments.push(amendment);
-            else invalidReviewAmendment = true;
-          } catch {
-            invalidReviewAmendment = true;
-          }
         }
         amendReason = p.reason ?? null;
         for (const st of lockOnly ? [] : (p.stale_stages ?? [])) {
@@ -292,11 +248,8 @@ export function replaySpecEvents(
     } catch (error) {
       if (lockOnly) throw error;
       if (row.event_type === "SPEC_AMENDED" || row.event_type === "SPEC_FROZEN") {
-        const previous = freezeSeq === null ? undefined : reviewBindings.get(freezeSeq);
-        if (previous) previous.until = Math.min(previous.until, row.seq);
         if (row.event_type === "SPEC_AMENDED") amendSeq = row.seq;
         else freezeSeq = row.seq;
-        invalidReviewAmendment = true;
       }
       // Historical evidence consumers retain the existing best-effort replay.
     }
@@ -320,12 +273,12 @@ export function replaySpecEvents(
     amendReason,
     pendingAmendScopes,
     pendingStaleStages,
-    floors,
-    reviewFloors: aggregateReviewFloors(reviewSnapshot, mountedRepos()),
-    reviewSnapshot,
-    pendingReviewAmendments,
-    invalidReviewAmendment,
-    reviewBindings,
+    floors: { ...floors, review: review.floor },
+    reviewFloors: review.aggregate(),
+    reviewSnapshot: review.snapshot,
+    pendingReviewAmendments: review.pending,
+    invalidReviewAmendment: review.invalid,
+    reviewBindings: review.bindings,
   };
 }
 

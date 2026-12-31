@@ -1,4 +1,5 @@
-import { canonicalRepoPath, reviewRoles, type ReviewRole } from "../../workbench/config";
+import { relative, resolve } from "node:path";
+import { reviewRoles, type ReviewRole } from "../../workbench/config";
 import type { ReviewFloors, SpecAmendedPayload, SpecAmendScope, TaskSpecState } from "../base/types";
 
 export type ReviewBinding = {
@@ -55,6 +56,11 @@ export function aggregateReviewFloors(snapshot: ReviewFloorSnapshot, repos: Iter
 
 type PendingAmendment = Pick<SpecAmendedPayload, "scope" | "repos">;
 
+/** Normalize recorded repository identities lexically so historical reads never probe today's checkout. */
+export function recordedRepoPath(root: string, repo: string) {
+  return relative(resolve(root), resolve(root, repo)) || ".";
+}
+
 /** Validate explicit historical selections against the mounts at the amendment boundary. */
 export function reviewAmendment(
   root: string,
@@ -71,7 +77,7 @@ export function reviewAmendment(
   const selected: string[] = [];
   for (const value of payload.repos) {
     if (typeof value !== "string" || !value.trim() || value.includes("\0")) return;
-    const repo = canonicalRepoPath(root, value);
+    const repo = recordedRepoPath(root, value);
     if (repo !== value || !repos.has(repo)) return;
     selected.push(repo);
   }

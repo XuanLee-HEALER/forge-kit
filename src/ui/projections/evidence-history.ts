@@ -1,4 +1,5 @@
-import { historicalReviewBindings } from "../../ledger/spec/spec-state";
+import { recordedRepoPath } from "../../ledger/spec/review-floors";
+import { ReviewHistory } from "../../ledger/spec/review-history";
 import {
   readEvidenceHistoryEvents,
   readHistoryRepositoryLabels,
@@ -6,7 +7,7 @@ import {
   type HistoricalEvent,
 } from "../../ledger/ui-queries/history";
 export { evidenceHistoryEventTypes } from "../../ledger/ui-queries/history";
-import { join, relative, resolve } from "node:path";
+import { join } from "node:path";
 import { isOid } from "../../git/git";
 import { waiverReferenceValid } from "../../ledger/review-facts/baseline-waivers-read";
 import { readReviewReceipt } from "../../ledger/review-facts/review-receipt";
@@ -71,7 +72,7 @@ type History = { count: number; pass?: Fact; failure?: Fact };
 export type EvidenceHistories = Partial<Record<EvidenceGroup, History>>;
 type State = {
   spec: ReviewSpec;
-  reviewBindings?: ReturnType<typeof historicalReviewBindings>;
+  reviewHistory: ReviewHistory;
   stale: Set<string>;
   mounts: Map<string, Map<string, string | null>>;
   overall: EvidenceHistories;
@@ -91,21 +92,18 @@ export type HistoricalEvidence = Pick<
   "overall" | "attachments" | "waivedStages" | "reusedStages" | "retriedStages" | "validatedStageFacts"
 >;
 
-const floorKinds = ["lint", "test", "review", "fat"] as const;
+const floorKinds = ["lint", "test", "fat"] as const;
 const executionKinds = new Set(["lint", "test", "build", "hurl"]);
 const waiverTypes = new Set<string>(waiverEventTypes);
 
 /** Match normalized repository paths and full branch names without reading a checkout. */
 export function evidenceBinding(root: string, repo: string, branch: string) {
-  return JSON.stringify([normalizeRepo(root, repo), branch]);
+  return JSON.stringify([recordedRepoPath(root, repo), branch]);
 }
 
-function normalizeRepo(root: string, repo: string) {
-  return relative(resolve(root), resolve(root, repo)) || ".";
-}
-
-function newState(taskId: string, includeStages: boolean): State {
+function newState(root: string, taskId: string, includeStages: boolean): State {
   return {
+    reviewHistory: new ReviewHistory(root),
     spec: {
       task_id: taskId,
       state: "NONE",
@@ -345,7 +343,7 @@ function applyEvidence(
   }
 
   if (original.branch && source === "subagent" && reviewFactKind(data) === "review") {
-    const review = readReviewReceipt({ ...event, repo }, spec, ledger, state.reviewBindings);
+    const review = readReviewReceipt({ ...event, repo }, spec, undefined, state.reviewHistory.bindings);
     if (review) add("review", review.status === "pass" ? "pass" : "fail", review.role);
   }
 
@@ -386,6 +384,7 @@ function applyEvent(
   repositories: () => readonly string[],
 ) {
   const root = ledger.workbenchRoot;
+  state.reviewHistory.apply(event);
   const data = JSON.parse(event.payload_json) as Payload | null;
   if (!data || typeof data !== "object" || Array.isArray(data)) return;
   switch (event.event_type) {
@@ -401,7 +400,7 @@ function applyEvent(
     case "REPO_ATTACHED":
     case "REPO_DETACHED": {
       if (!event.repo || !event.branch) break;
-      const repo = normalizeRepo(root, event.repo);
+      const repo = recordedRepoPath(root, event.repo);
       const branches = state.mounts.get(repo) ?? new Map<string, string | null>();
       if (event.event_type === "REPO_ATTACHED")
         branches.set(
@@ -416,6 +415,7 @@ function applyEvent(
       for (const kind of floorKinds)
         if (state.spec.freeze_seq === null || state.stale.has(kind))
           state.spec.evidence_floor_seq[kind] = event.seq;
+      state.spec.evidence_floor_seq.review = state.reviewHistory.floor;
       state.spec.state = "FROZEN";
       state.spec.freeze_seq = event.seq;
       state.stale.clear();
@@ -427,7 +427,7 @@ function applyEvent(
       break;
     case "EVIDENCE_CAPTURED":
       if (event.repo)
-        applyEvidence(ledger, state, event, data, normalizeRepo(root, event.repo), repositories);
+        applyEvidence(ledger, state, event, data, recordedRepoPath(root, event.repo), repositories);
       break;
     default:
       if (waiverTypes.has(event.event_type)) applyWaiver(state, event, data as unknown as Waiver);
@@ -444,8 +444,7 @@ export function evidenceHistory(ledger: ReadLedger, taskId?: string) {
   let state: State | undefined;
   for (const event of rows) {
     if (state?.spec.task_id !== event.task_id) {
-      state = newState(event.task_id, taskId !== undefined);
-      state.reviewBindings = historicalReviewBindings(ledger, event.task_id);
+      state = newState(ledger.workbenchRoot, event.task_id, taskId !== undefined);
       labels = undefined;
       repositories = () => {
         if (labels) return labels;
