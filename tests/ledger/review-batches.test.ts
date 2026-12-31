@@ -463,9 +463,20 @@ test.each(["requirement", "invariant"])(
       const t = confirmedTask(f, f.initRepo("service"), "review-cycle-reset");
       circuit(review(f, t, "blocked", { risk: "L1" }));
       circuit(review(f, t, "blocked", { risk: "L2" }));
-      f.ledger("amend", t.id, "--scope", scope, "--reason", "Change the approved fixture behavior");
+      const amendment = f.ledger(
+        "amend",
+        t.id,
+        "--scope",
+        scope,
+        "--reason",
+        "Change the approved fixture behavior",
+      );
       t.put("ssot", "Preserve the revised fixture contract." + fixtureAssumptions);
-      t.freeze();
+      const hooks = f.s.hook("UserPromptSubmit", { session_id: "fixture-main", prompt: `确认规格 ${t.id}` });
+      for (const hook of hooks) expect(hook.code, hook.text).toBe(0);
+      const confirmed = f.ledger("spec-status", t.id).ssot_confirmed_seq;
+      expect(confirmed).toBeGreaterThan(amendment.event.seq);
+      expect(t.freeze().freeze_seq).toBeGreaterThan(confirmed);
       circuit(review(f, t, "blocked", { risk: "L2" }));
       circuit(review(f, t, "blocked", { risk: "L1" }));
       stalled(review(f, t, "blocked", { risk: "L2" }), 3, "L2");

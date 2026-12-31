@@ -299,13 +299,14 @@ contract("C01 session attribution and both root recovery hooks without Relay", (
     ["DECISION_LOCKED", "Alpha decision", () => f.decide(a, "alpha", "Alpha decision")],
     ["SPEC_AMENDED", "AMENDED", () => f.amend(a)],
     [
-      "SPEC_FROZEN",
-      "Alpha revised invariant",
+      "SPEC_CONFIRMED",
+      "SSOT confirmed",
       () => {
         f.ssot(a, "Alpha revised invariant");
-        f.freeze(a, main);
+        expect(f.confirm(a, main)).toContain("已确认规格 " + a);
       },
     ],
+    ["SPEC_FROZEN", "Alpha revised invariant", () => f.freeze(a, main)],
   ] as const;
   for (const [event, marker, run] of stages) {
     const before = f.events(a);

@@ -115,6 +115,7 @@ function revise(f: Fixture, scope: string) {
     case "requirement":
     case "invariant":
       put(f, "ssot", read(f, "ssot").replace("nonempty", "nonempty and labeled"));
+      f.s.hook("UserPromptSubmit", { session_id: f.s.env.FORGE_SESSION_ID, prompt: `确认规格 ${f.task}` });
       break;
     case "tech_spec":
       put(f, "tech-spec", read(f, "tech-spec") + "Preserve the label in the reader.\n");

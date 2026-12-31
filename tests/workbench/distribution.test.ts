@@ -311,6 +311,8 @@ test("T12 v0.12.5 B02/B04/B05 complete distribution packs the current book and r
           .replace("获准的 FAT 环境", "");
       if (path === ".agents/skills/ship/SKILL.md" || path === ".agents/skills/verify/SKILL.md")
         source = source.replace("FAT 中间部署验收和仅提未合并 PR", "");
+      if (path === ".agents/skills/feature/SKILL.md" || path === ".agents/skills/review/SKILL.md")
+        source = source.replace("FAT 联调、PR 更新暂停点或下轮 amend 前", "");
       expect(source, path).not.toMatch(/\bFAT\b|\bHurl\b/i);
     }
     expect(bundle).not.toMatch(/forge\.atomic-pr\.v1|forge\/atomic-pr\/v1/);
@@ -416,7 +418,9 @@ test("D1 effective review skill and read-only roles can load the installed rubri
     expect(guidance).toMatch(/Lane 原稿只作为候选证据.*覆盖默认模型或 effort 时按实际生效值登记/);
     expect(guidance).toMatch(/followup_task.*原会话.*按原 UUID 唤回 controller.*全局会话和 Lane/);
     expect(guidance).toMatch(/复核增量、历史未决和跨片影响.*原生 UUID 登记/);
-    expect(guidance).toMatch(/必要会话无法恢复或规格 amend.*独立上下文重新派发.*全审任务基线至候选/);
+    expect(guidance).toMatch(
+      /必要会话无法恢复或规格 amend.*角色水位已推进.*独立上下文重新派发相关角色.*实际缺口评审.*只有该角色需要全范围评审时才全审任务基线至候选/,
+    );
     expect(guidance).toMatch(/incomplete[^\n]*原会话扩大范围[^\n]*缺证区间/);
     expect(guidance).toContain(`](${apiResource})`);
     for (const rule of ["required_roles", "role_triggers", "readiness"]) expect(guidance).toContain(rule);

@@ -247,6 +247,7 @@ test("an older review completion cannot satisfy an amended freeze", () => {
   const before = ledger.freezeSpec({ task_id: "fix" }).spec;
   review(head);
   ledger.amendSpec({ task_id: "fix", scope: "requirement", reason: "changed invariant" });
+  confirmSpecFromPrompt(ledger, "fix", "fixture");
   const after = ledger.freezeSpec({ task_id: "fix" }).spec;
   expect(after.evidence_floor_seq.review).toBeGreaterThan(before.evidence_floor_seq.review);
   verification(head);

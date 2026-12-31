@@ -1,3 +1,4 @@
+import { historicalReviewBindings } from "../spec/spec-state";
 import { isSessionUuid } from "../../rollout/rollout-files";
 import { reviewRolesForPaths } from "../review-facts/review-policy";
 import { reviewCoverageGap, type ReviewRange } from "../review-facts/review-range";
@@ -18,9 +19,10 @@ export function nativeReviewReceipts(
   spec: Pick<TaskSpecState, "task_id" | "state" | "freeze_seq" | "evidence_floor_seq" | "review_floor_seq">,
   ledger: TaskReadAccess,
 ) {
+  const bindings = historicalReviewBindings(ledger, spec.task_id);
   return events.flatMap((event) => {
     try {
-      const receipt = readReviewReceipt(event, spec, ledger);
+      const receipt = readReviewReceipt(event, spec, ledger, bindings);
       if (!receipt?.native) return [];
       if (receipt.status === "pass") {
         const session = event.session_id;

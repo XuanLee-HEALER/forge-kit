@@ -2,6 +2,7 @@ let memo: Map<string, unknown> | undefined;
 
 /** Share pure specification work within one synchronous ledger snapshot. */
 export function withSpecReadScope<T>(read: () => T): T {
+  if (memo) return read();
   const previous = memo;
   memo = new Map();
   try {

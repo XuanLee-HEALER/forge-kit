@@ -29,7 +29,7 @@ forge ledger phase checkpoint "$TASK" --id p1 --summary "验收摘要" --next "�
 checkpoint 仅签收当前 ACTIVE 阶段（`--id` 可省略，指定时必须匹配当前 ID；匹配失败可查 phase status 后改正或省略），要求规格和锁测无漂移且 FROZEN、
 各选中目标从阶段起点到实时 HEAD 的必需角色完整通过且无未解决 blocked/incomplete，以及当前阶段、冻结、策略、HEAD 匹配的真实验证通过见证。
 所有目标通过后一次记录签收，状态为 CHECKPOINTED，保存 base、checkpoint SHA、评审及验证见证序号、冻结、摘要及下一步。
-任一检查失败都会拒绝操作。
+任一检查失败都会拒绝操作。FAT 联调、PR 更新暂停点或下轮 amend 前，若已满足上述条件，建议先签收。
 
 签收后可继续 start 新阶段，或从 ACTIVE/CHECKPOINTED 状态 pivot：
 
@@ -44,7 +44,7 @@ forge ledger phase pivot "$TASK" --reason "转向原因" --to p2 --title "第二
 ## 双轨证据
 
 - `review-plan` 和 `review-record` 默认采用逐仓最新有效签收点作为增量覆盖基线，显式 SHA 仍须满足 Git 祖先、任务边界和范围约束。实际评审逐段派发以 `review-plan` 的 `dispatch_ranges` 为准。
-- 签收前缀必须从任务基线连续、必需角色完整通过、回执有效且处于候选祖先链。重冻后保留合法前缀，剩余范围按最新冻结完整评审。签收至 HEAD 时无需进行空差异评审，未决项仍须核对。
+- 签收前缀必须从任务基线连续、必需角色完整通过、回执有效且处于候选祖先链。amend 和重冻后保留合法前缀，剩余范围按目标仓最新角色水位评审。签收至 HEAD 时无需进行空差异评审，未决项仍须核对。
 - `forge verify --stage <id>` 在活动阶段选取配置阶段与依赖闭包，按有效配置顺序去重执行，真实工具回执记录 phase scope、阶段 ID、请求和实际选择列表、策略摘要、冻结及结果。选中的阶段默认实跑并记录增量证明，符合[阶段证据继承](verify-and-fixtures.md#阶段执行回执与失效)条件的原始通过结果可作为后续完整验证的来源。
 
 最终关账须独立完成任务级全量验证：

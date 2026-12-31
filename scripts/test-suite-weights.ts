@@ -2,6 +2,7 @@
 // and 51851745355 (attempt 1), both four shards with two workers each.
 // Delivery seconds sum its two internal shards per run before taking the median.
 // Files introduced after those runs use estimates based on comparable suite files.
+// New amendment tests use successful local timings adjusted by the domain timing ratios.
 export const fileSeconds: Readonly<Record<string, number>> = {
   "tests/apply/git-and-entrypoint-regressions.test.ts": 6,
   "tests/apply/live-map-contract.test.ts": 5,
@@ -10,6 +11,7 @@ export const fileSeconds: Readonly<Record<string, number>> = {
   "tests/apply/live-map.test.ts": 11,
   "tests/apply/repository-scan.test.ts": 18,
   "tests/apply/toolchain-regressions.test.ts": 8,
+  "tests/audit/amendment-delivery-review.test.ts": 18,
   "tests/audit/archive-refresh-input-loss.test.ts": 2,
   "tests/audit/archive-turn-seal.test.ts": 14,
   "tests/audit/archived-session-tree.test.ts": 3,
@@ -177,12 +179,14 @@ export const fileSeconds: Readonly<Record<string, number>> = {
   "tests/ledger/phase-final-gate-regression.test.ts": 7,
   "tests/ledger/phase-pivot-memory-regression.test.ts": 2,
   "tests/ledger/phase-release-gate-regression.test.ts": 2,
+  "tests/ledger/phase-repo-amendments.test.ts": 672,
   "tests/ledger/phase-review-recovery.test.ts": 7,
   "tests/ledger/profile-r1-memory-hints.test.ts": 11,
   "tests/ledger/push-sync-remote-refs.test.ts": 3,
   "tests/ledger/push-sync-required-evidence.test.ts": 18,
   "tests/ledger/push-sync.test.ts": 89,
   "tests/ledger/release-train.test.ts": 44,
+  "tests/ledger/repo-amendments.test.ts": 256,
   "tests/ledger/required-evidence-alias.test.ts": 10,
   "tests/ledger/required-evidence-waiver.test.ts": 71,
   "tests/ledger/required-evidence.test.ts": 82,
@@ -206,6 +210,7 @@ export const fileSeconds: Readonly<Record<string, number>> = {
   "tests/ledger/session-relay.test.ts": 29,
   "tests/ledger/spec-confirmation.test.ts": 2,
   "tests/ledger/spec-reconfirmation-regression.test.ts": 7,
+  "tests/ledger/spec-refreeze-boundaries.test.ts": 4,
   "tests/ledger/spec-review-amendments.test.ts": 105,
   "tests/ledger/task-memory.test.ts": 56,
   "tests/ledger/tech-stack-examples.test.ts": 3,
@@ -427,6 +432,7 @@ export const fileSeconds: Readonly<Record<string, number>> = {
   "tests/verify/queued-fixture-cancellation.test.ts": 11,
   "tests/verify/queued-fixture-cleanup.test.ts": 11,
   "tests/verify/refreeze-inheritance.test.ts": 66,
+  "tests/verify/refreeze-repo-inheritance.test.ts": 44,
   "tests/verify/report-ansi-adjacency-regression.test.ts": 4,
   "tests/verify/report-boundary-regressions.test.ts": 8,
   "tests/verify/report-escaped-log-regression.test.ts": 6,

@@ -1,3 +1,5 @@
+import { withSpecReadScope } from "../spec/spec-read-scope";
+import { bindingRoles } from "../spec/review-floors";
 import { readCommitRevision, resolvedCommitOid } from "../../git/commit-revision";
 import { diffAdvisory, type DiffAdvisory } from "../../git/diff-advisory";
 import { isSessionUuid } from "../../rollout/rollout-files";
@@ -173,39 +175,43 @@ export function recordReview(
   const tier = reviewRoleModel(config, role);
   const sessionTime = session ? reviewSessionTime(session) : undefined;
   const { receipt, dir, from, to, repoId } = withImmediateTx(ledger.db, () => {
-    if (ledger.getTask(task)?.status !== "OPEN") throw new Error("Review registration requires an OPEN task");
-    const spec = getSpecState(ledger, task, { metadataOnly: true });
-    if (spec.state !== "FROZEN") throw new Error("Review registration requires a FROZEN specification");
-    const binding =
-      spec.freeze_seq === null ? undefined : historicalReviewBindings(ledger, task).get(spec.freeze_seq);
-    if (!binding) throw new Error("Review registration requires a valid frozen review binding");
-    const rows = ledger
-      .getTaskRepos(task)
-      .filter((row) => (!repo || row.repo === repo) && (!options.branch || row.branch === options.branch));
-    if (rows.length !== 1)
-      throw new Error("Select one attached repository and branch with --repo and --branch");
-    const attachment = rows[0];
-    if (!attachment.base_sha) throw new Error("Missing review baseline");
-    const { dir } = resolveTaskCheckout(root, attachment);
-    const start = commit(dir, attachment.base_sha);
-    const phaseBase = phaseReviewBase(ledger, task, attachment);
-    if ((!base || !head) && phaseBase === undefined)
-      throw new Error("Expected --role, --base, --head, --status, --report and a nonempty --summary");
-    const active = activePhaseTarget(ledger, task, attachment);
-    const from = pinnedCommit(dir, base ?? phaseBase!);
-    const to = head ? pinnedCommit(dir, head) : commit(dir, "refs/heads/" + attachment.branch);
-    for (const [older, newer] of [
-      [start, from],
-      [from, to],
-    ]) {
-      if (runGit(dir, ["--no-replace-objects", "merge-base", "--is-ancestor", older, newer]).code)
-        throw new Error("Review range must lie within the task baseline and attached HEAD");
-    }
-    const trees = compareReviewTrees(dir, from, to);
-    if (trees !== "changed")
-      throw new Error(trees === "equal" ? "Review diff is empty" : "Cannot inspect review trees");
-    if (commit(dir, "refs/heads/" + attachment.branch) !== to)
-      throw new Error("Review HEAD differs from attached branch HEAD");
+    const { spec, binding, attachment, dir, active, from, to } = withSpecReadScope(() => {
+      if (ledger.getTask(task)?.status !== "OPEN")
+        throw new Error("Review registration requires an OPEN task");
+      const spec = getSpecState(ledger, task, { metadataOnly: true });
+      if (spec.state !== "FROZEN") throw new Error("Review registration requires a FROZEN specification");
+      const rows = ledger
+        .getTaskRepos(task)
+        .filter((row) => (!repo || row.repo === repo) && (!options.branch || row.branch === options.branch));
+      if (rows.length !== 1)
+        throw new Error("Select one attached repository and branch with --repo and --branch");
+      const attachment = rows[0];
+      const binding =
+        spec.freeze_seq === null ? undefined : historicalReviewBindings(ledger, task).get(spec.freeze_seq);
+      if (!binding) throw new Error("Review registration requires a valid frozen review binding");
+      if (!attachment.base_sha) throw new Error("Missing review baseline");
+      const { dir } = resolveTaskCheckout(root, attachment);
+      const start = commit(dir, attachment.base_sha);
+      const phaseBase = phaseReviewBase(ledger, task, attachment);
+      if ((!base || !head) && phaseBase === undefined)
+        throw new Error("Expected --role, --base, --head, --status, --report and a nonempty --summary");
+      const active = activePhaseTarget(ledger, task, attachment);
+      const from = pinnedCommit(dir, base ?? phaseBase!);
+      const to = head ? pinnedCommit(dir, head) : commit(dir, "refs/heads/" + attachment.branch);
+      for (const [older, newer] of [
+        [start, from],
+        [from, to],
+      ]) {
+        if (runGit(dir, ["--no-replace-objects", "merge-base", "--is-ancestor", older, newer]).code)
+          throw new Error("Review range must lie within the task baseline and attached HEAD");
+      }
+      const trees = compareReviewTrees(dir, from, to);
+      if (trees !== "changed")
+        throw new Error(trees === "equal" ? "Review diff is empty" : "Cannot inspect review trees");
+      if (commit(dir, "refs/heads/" + attachment.branch) !== to)
+        throw new Error("Review HEAD differs from attached branch HEAD");
+      return { spec, binding, attachment, dir, active, from, to };
+    });
     const event = recordEvidence(
       ledger,
       {
@@ -236,7 +242,7 @@ export function recordReview(
           freeze_seq: spec.freeze_seq,
           review_task_id: task,
           // A legacy freeze still issues scalar receipts; its effective role floor can be higher.
-          review_floor_seq: binding.roles?.[role] ?? binding.floor,
+          review_floor_seq: bindingRoles(binding, attachment.repo)?.[role] ?? binding.floor,
         },
       },
       status === "pass" ? { kind: "review", freezeSeq: spec.freeze_seq } : undefined,

@@ -24,6 +24,26 @@ test("G01 installed operational and specification guidance matches the candidate
     const apply = actual("apply");
     const verify = actual("verify");
     const review = actual("review");
+    for (const body of [feature, review]) {
+      expect(body).toMatch(
+        /FAT 联调、PR 更新暂停点或下轮 amend 前[^\n]*候选全角色通过[^\n]*阶段及验证见证[^\n]*建议用 `forge ledger phase checkpoint`/,
+      );
+      expect(body).toMatch(/多仓仅微调单仓时[^\n]*`forge ledger amend <task-id> --repo <repo>`/);
+      expect(body).toMatch(/合法签收[^\n]*末端/);
+      expect(body).toMatch(/(?:阶段签收可选|需要账本签收时，可)/);
+      expect(body).toMatch(/最终[^\n]*任务级全量验证/);
+    }
+    const cleanupRules = [
+      /直接创建且持有主键或句柄的顶层资源、进程[^。]*必须[^。]*公开接口[^。]*主键、句柄精确回收并核实清零/,
+      /无公开删除入口的异步派生物[^；]*独占租约或唯一前缀隔离、不污染共享状态且不妨碍后续测试[^；]*回执注明非阻塞已知派生残余/,
+      /直接资源不得改列派生残余/,
+      /事前使用独占租约或唯一前缀/,
+      /禁止为单次验收绕过业务层反查全库或全存储/,
+      /清理投入不得超过验收本身[^；]*有限尝试未果即停止追加工程/,
+      /直接资源未清零、共享污染、后续阻塞或隔离不明[^。]*一次汇总交操作者裁决/,
+    ];
+    for (const rule of cleanupRules) expect(verify).toMatch(rule);
+
     for (const rule of [
       /可选扩展点[^\n]*harnesses/,
       /建仓及调优[^\n]*单业务文件[^\n]*单文案或配置小文件[^\n]*新增一个测试文件/,

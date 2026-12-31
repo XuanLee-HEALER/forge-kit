@@ -1,14 +1,21 @@
+import { aggregateReviewFloors, settleReviewFloors } from "./review-floors";
+import { reviewAliasHistory } from "./review-aliases";
+import { ReviewHistory } from "./review-history";
 import { relative, resolve } from "node:path";
-import { reviewRoles, type ReviewRole, canonicalRepoPath } from "../../workbench/config";
+import { canonicalRepoPath } from "../../workbench/config";
 import type { LockedTestCoverage } from "./locked-test-membership";
 import { applyLockedTestUpdates, type AbsorbedLockUpdates } from "./locked-test-updates";
 import { scanLockedTests } from "./locked-tests";
 import { latestSpecConfirmation } from "./spec-confirmation";
 import { findSpecDocumentDrift } from "./spec-documents";
 import { readSpecOnce } from "./spec-read-scope";
-import { frozenLockShapeSql, requireFrozenLockShape, resolveLockDocuments } from "./frozen-lock-validation";
+import {
+  frozenLockShapeSql,
+  readGitlinkIdentity,
+  requireFrozenLockShape,
+  resolveLockDocuments,
+} from "./frozen-lock-validation";
 import type {
-  ReviewFloors,
   EventRecord,
   TaskReadAccess,
   LockedGitlinks,
@@ -74,10 +81,7 @@ function decodeFrozenPayload(root: string, json: string) {
     for (const key of Object.keys(map)) {
       let normalized: string;
       if (field === "locked_gitlinks") {
-        const tuple: unknown = JSON.parse(key);
-        if (!Array.isArray(tuple) || tuple.length !== 3 || !tuple.every((part) => typeof part === "string"))
-          throw new Error("Invalid recorded specification freeze");
-        const [repo, path, oid] = tuple;
+        const [repo, path, oid] = readGitlinkIdentity(key);
         normalized = JSON.stringify([canonicalRepo(repo), path, oid]);
       } else if (field === "locked_test_revisions") normalized = canonicalRepo(key);
       else {
@@ -104,44 +108,23 @@ export function lockedTestCoverage(ledger: TaskReadAccess, task_id: string) {
   return readSpecEvents(ledger, task_id).coverage;
 }
 
-function readSpecEvents(ledger: TaskReadAccess, task_id: string, before = Infinity) {
+function readSpecEvents(
+  ledger: Pick<TaskReadAccess, "db" | "workbenchRoot" | "getTask">,
+  task_id: string,
+  before = Infinity,
+) {
   return readSpecOnce(
     () => JSON.stringify(["events", ledger.workbenchRoot, task_id, before]),
     () => replaySpecEvents(ledger, task_id, before),
   );
 }
 
-export type ReviewBinding = { floor: number; roles?: ReviewFloors; until: number };
-
-/** Return a uniform role floor for legacy snapshots and the initial freeze. */
-export function uniformReviewFloors(seq: number): ReviewFloors {
-  return { business: seq, quality: seq, comments: seq, simplify: seq };
-}
-
-/** Apply the union of recorded amendments to the four independent roles. */
-export function nextReviewFloors(prior: ReviewFloors, scopes: Iterable<SpecAmendScope>, seq: number) {
-  const amendments = new Set(scopes);
-  if (amendments.has("requirement") || amendments.has("invariant")) return uniformReviewFloors(seq);
-  if (amendments.has("tech_spec")) return { ...prior, quality: seq, simplify: seq };
-  return { ...prior };
-}
-
-export function roleReviewFloor(
-  spec: Pick<TaskSpecState, "evidence_floor_seq"> & Partial<Pick<TaskSpecState, "review_floor_seq">>,
-  role: string,
-) {
-  return spec.review_floor_seq?.[role as ReviewRole] ?? spec.evidence_floor_seq.review;
-}
-
-export function minimumReviewFloor(
-  spec: Pick<TaskSpecState, "evidence_floor_seq"> & Partial<Pick<TaskSpecState, "review_floor_seq">>,
-) {
-  return Math.min(...reviewRoles.map((role) => roleReviewFloor(spec, role)));
-}
+export { minimumReviewFloor, roleReviewFloor, uniformReviewFloors, nextReviewFloors } from "./review-floors";
+export type { ReviewBinding } from "./review-floors";
 
 /** Replay the immutable freeze and amendment events in the enclosing ledger snapshot. */
 export function replaySpecEvents(
-  ledger: TaskReadAccess,
+  ledger: Pick<TaskReadAccess, "db" | "workbenchRoot" | "getTask">,
   task_id: string,
   before: number,
   first = 0,
@@ -150,16 +133,22 @@ export function replaySpecEvents(
   const lockOnly = attachedRepos !== undefined;
   const rows = ledger.db
     .query(
-      `SELECT id, seq, event_type, payload_json,
+      `SELECT id, seq, event_type, payload_json, repo, branch,
          ${lockOnly ? `CASE WHEN event_type='SPEC_FROZEN' THEN ${frozenLockShapeSql} ELSE 1 END` : "1"} AS valid FROM events
-         WHERE task_id = ? AND seq < ? AND seq >= ? AND event_type IN ('SPEC_FROZEN', 'SPEC_AMENDED', 'CHILD_ABSORBED')
+         WHERE task_id = ? AND seq < ? AND seq >= ? AND event_type IN ('SPEC_FROZEN', 'SPEC_AMENDED', 'CHILD_ABSORBED'${lockOnly ? "" : ", 'REPO_ATTACHED', 'REPO_DETACHED'"})
          ORDER BY seq ASC`,
     )
-    .all(task_id, before, first) as (Pick<EventRecord, "id" | "seq" | "event_type" | "payload_json"> & {
+    .all(task_id, before, first) as (Pick<
+    EventRecord,
+    "id" | "seq" | "event_type" | "payload_json" | "repo" | "branch"
+  > & {
     valid: number;
   })[];
-
-  const reviewBindings = new Map<number, ReviewBinding>();
+  const review = new ReviewHistory(
+    ledger.workbenchRoot,
+    reviewAliasHistory(ledger.workbenchRoot, rows),
+    (repo) => canonicalRepoPath(ledger.workbenchRoot, repo),
+  );
   let freezeSeq: number | null = null;
   let amendSeq: number | null = null;
   let specDir: string | null = null;
@@ -179,10 +168,9 @@ export function replaySpecEvents(
   let firstFreezeSeen = false;
   let pendingAmendScopes = new Set<SpecAmendScope>();
   let pendingStaleStages = new Set<string>();
-  let reviewFloors = uniformReviewFloors(0);
   const floors = { lint: 0, test: 0, review: 0, fat: 0 };
-
   for (const row of rows) {
+    if (!lockOnly) review.apply(row);
     try {
       if (row.event_type === "SPEC_FROZEN") {
         if (lockOnly) requireFrozenLockShape(row.valid);
@@ -194,8 +182,6 @@ export function replaySpecEvents(
             attachedRepos,
           );
         }
-        const previous = freezeSeq === null ? undefined : reviewBindings.get(freezeSeq);
-        if (previous) previous.until = Math.min(previous.until, row.seq);
         freezeSeq = row.seq;
         specDir = p.spec_dir ?? specDir;
         specsOnly = p.specs_only === true;
@@ -214,27 +200,12 @@ export function replaySpecEvents(
             firstFreezeSeen = true;
             floors.lint = Math.max(floors.lint, row.seq);
             floors.test = Math.max(floors.test, row.seq);
-            floors.review = Math.max(floors.review, row.seq);
             floors.fat = Math.max(floors.fat, row.seq);
           } else {
             if (pendingStaleStages.has("lint")) floors.lint = Math.max(floors.lint, row.seq);
             if (pendingStaleStages.has("test")) floors.test = Math.max(floors.test, row.seq);
-            if (pendingStaleStages.has("review")) floors.review = Math.max(floors.review, row.seq);
             if (pendingStaleStages.has("fat")) floors.fat = Math.max(floors.fat, row.seq);
           }
-          const expected =
-            reviewFloors.business === 0
-              ? uniformReviewFloors(row.seq)
-              : nextReviewFloors(reviewFloors, pendingAmendScopes, row.seq);
-          const valid =
-            p.review_floor_seq && reviewRoles.every((role) => p.review_floor_seq?.[role] === expected[role]);
-          reviewFloors = valid ? expected : uniformReviewFloors(row.seq);
-          if (!p.review_floor_seq || valid)
-            reviewBindings.set(row.seq, {
-              floor: floors.review,
-              roles: valid ? expected : undefined,
-              until: Number.POSITIVE_INFINITY,
-            });
         }
         pendingStaleStages = new Set<string>();
         pendingAmendScopes = new Set<SpecAmendScope>();
@@ -268,8 +239,6 @@ export function replaySpecEvents(
       } else if (row.event_type === "SPEC_AMENDED") {
         const p = JSON.parse(row.payload_json) as Partial<SpecAmendedPayload>;
         amendSeq = row.seq;
-        const previous = freezeSeq === null ? undefined : reviewBindings.get(freezeSeq);
-        if (previous) previous.until = Math.min(previous.until, row.seq);
         if (p.scope && VALID_SPEC_AMEND_SCOPES.has(p.scope)) {
           amendScope = p.scope;
           pendingAmendScopes.add(p.scope);
@@ -281,10 +250,13 @@ export function replaySpecEvents(
       }
     } catch (error) {
       if (lockOnly) throw error;
+      if (row.event_type === "SPEC_AMENDED" || row.event_type === "SPEC_FROZEN") {
+        if (row.event_type === "SPEC_AMENDED") amendSeq = row.seq;
+        else freezeSeq = row.seq;
+      }
       // Historical evidence consumers retain the existing best-effort replay.
     }
   }
-
   return {
     freezeSeq,
     amendSeq,
@@ -304,14 +276,45 @@ export function replaySpecEvents(
     amendReason,
     pendingAmendScopes,
     pendingStaleStages,
-    floors,
-    reviewFloors,
-    reviewBindings,
+    floors: { ...floors, review: review.floor },
+    reviewFloors: review.aggregate(),
+    reviewSnapshot: review.snapshot,
+    pendingReviewAmendments: review.pending,
+    invalidReviewAmendment: review.invalid,
+    reviewBindings: review.bindings,
+    reviewHistory: review,
   };
 }
 
+/** Capture resolved legacy identities across the task's current mounts on an explicit amendment. */
+export function unrecordedReviewAliases(
+  ledger: TaskReadAccess,
+  taskId: string,
+  attachedRepos: ReadonlySet<string>,
+) {
+  return readSpecEvents(ledger, taskId).reviewHistory.unrecordedAliases(attachedRepos);
+}
+
+/** Compute the persisted aggregate using the same replay and settlement as historical reads. */
+export function nextFrozenReviewFloors(
+  ledger: TaskReadAccess,
+  taskId: string,
+  seq: number,
+  repos: Iterable<string>,
+) {
+  const state = readSpecEvents(ledger, taskId);
+  if (state.invalidReviewAmendment) throw new Error("Invalid recorded specification amendment");
+  return aggregateReviewFloors(
+    settleReviewFloors(state.reviewSnapshot, state.pendingReviewAmendments, seq),
+    repos,
+  );
+}
+
 /** Recover original review bindings for historical diagnostics without extending evidence validity. */
-export function historicalReviewBindings(ledger: TaskReadAccess, task_id: string) {
+export function historicalReviewBindings(
+  ledger: Pick<TaskReadAccess, "db" | "workbenchRoot" | "getTask">,
+  task_id: string,
+) {
   return readSpecEvents(ledger, task_id).reviewBindings;
 }
 
@@ -339,6 +342,7 @@ export function getSpecState(
   task_id: string,
   options: {
     metadataOnly?: boolean;
+    freshDocuments?: boolean;
     closing?: boolean;
     delivery?: { repo: string; head_sha: string; checkoutDir?: string };
     lockAttachment?: Pick<TaskRepoRecord, "repo" | "branch">;
@@ -399,7 +403,7 @@ export function getSpecState(
   const isAmended = amendSeq !== null && amendSeq > freezeSeq;
   const driftedFiles =
     !options.metadataOnly && !isAmended && files && hashes
-      ? findSpecDocumentDrift(ledger.workbenchRoot, specDir, specsOnly, files, hashes)
+      ? findSpecDocumentDrift(ledger.workbenchRoot, specDir, specsOnly, files, hashes, options.freshDocuments)
       : [];
 
   const unlocked = isAmended && (pendingAmendScopes.has("test_spec") || pendingAmendScopes.has("invariant"));

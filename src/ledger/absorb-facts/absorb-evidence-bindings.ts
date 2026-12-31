@@ -1,3 +1,4 @@
+import { bindingRoles } from "../spec/review-floors";
 import { historicalReviewBindings, minimumReviewFloor, roleReviewFloor } from "../spec/spec-state";
 import type { ReviewRole } from "../../workbench/config";
 import type { VerificationEnvironment } from "../../workbench/instance";
@@ -95,9 +96,11 @@ export function boundAbsorptions(
   kind: "review" | "verify" | "required",
 ): BoundAbsorption[] {
   if (spec.state !== "FROZEN" || spec.freeze_seq === null) return [];
+  const bindings = kind === "review" ? historicalReviewBindings(ledger, attachment.task_id) : undefined;
+  if (bindings && !bindings.has(spec.freeze_seq)) return [];
   const floor =
     kind === "review"
-      ? minimumReviewFloor(spec)
+      ? minimumReviewFloor(spec, attachment.repo, bindings)
       : kind === "verify"
         ? verificationFloor(spec.evidence_floor_seq)
         : 0;
@@ -110,7 +113,6 @@ export function boundAbsorptions(
   const generation = attachmentGeneration(ledger, attachment);
   if (generation === null) return [];
   const result: BoundAbsorption[] = [];
-  const bindings = kind === "review" ? historicalReviewBindings(ledger, attachment.task_id) : undefined;
   for (const ev of events) {
     const payload = JSON.parse(ev.payload_json) as AbsorbedPayload;
     if ((kind !== "review" && payload.freeze_seq !== spec.freeze_seq) || !Array.isArray(payload.results))
@@ -136,9 +138,9 @@ export function boundAbsorptions(
         continue;
       if (proof.parent_review_floor !== original.floor || !Array.isArray(proof.review_sources)) continue;
       const sources = proof.review_sources.filter(({ role }) => {
-        const originalRole = original.roles?.[role as ReviewRole] ?? original.floor;
+        const originalRole = bindingRoles(original, attachment.repo)?.[role as ReviewRole] ?? original.floor;
         return (
-          ev.seq >= roleReviewFloor(spec, role) &&
+          ev.seq >= roleReviewFloor(spec, role, attachment.repo, bindings) &&
           (original.roles
             ? proof.parent_review_floors?.[role as ReviewRole] === originalRole
             : !proof.parent_review_floors)

@@ -1,4 +1,4 @@
-import { minimumReviewFloor, uniformReviewFloors } from "../spec/spec-state";
+import { historicalReviewBindings, minimumReviewFloor, uniformReviewFloors } from "../spec/spec-state";
 import { reviewAncestry, reviewBaseline } from "../review-facts/review-range";
 import { readReviewReceipt, type ReviewReceipt } from "../review-facts/review-receipt";
 import {
@@ -29,6 +29,7 @@ function sourceReceipt(
   child: ClosedAttachment,
   close: ClosedEvidence,
   closeSeq: number,
+  bindings: ReturnType<typeof historicalReviewBindings>,
 ) {
   if (
     ev.task_id !== child.task_id ||
@@ -38,7 +39,7 @@ function sourceReceipt(
     ev.seq >= closeSeq
   )
     return;
-  const receipt = readReviewReceipt(ev, closedSpec(child, close), ledger);
+  const receipt = readReviewReceipt(ev, closedSpec(child, close), ledger, bindings);
   return receipt?.native ? receipt : undefined;
 }
 
@@ -51,6 +52,7 @@ export function closedReviewSources(
   dir: string,
 ) {
   if (!child.base_sha || !child.head_sha || close.freeze_seq === null) return [];
+  const bindings = historicalReviewBindings(ledger, child.task_id);
   const rows = ledger.db
     .query<EventRecord, [string, string, string, number, number]>(
       `SELECT * FROM events WHERE task_id=? AND repo=? AND branch=? AND seq>=? AND seq<?
@@ -62,7 +64,7 @@ export function closedReviewSources(
       child.task_id,
       child.repo,
       child.branch,
-      Math.max(child.attachment_seq + 1, minimumReviewFloor(closedSpec(child, close))),
+      Math.max(child.attachment_seq + 1, minimumReviewFloor(closedSpec(child, close), child.repo, bindings)),
       closeSeq,
     );
   const refs: ReviewReference[] = [];
@@ -70,7 +72,7 @@ export function closedReviewSources(
   const ancestor = reviewAncestry(dir);
   const base = reviewBaseline(dir, child.base_sha);
   for (const ev of rows) {
-    const receipt = sourceReceipt(ledger, ev, child, close, closeSeq);
+    const receipt = sourceReceipt(ledger, ev, child, close, closeSeq, bindings);
     if (
       !receipt ||
       receipt.base === receipt.head ||
@@ -129,9 +131,10 @@ export function closedReviewSources(
 /** Recheck the source event's immutable role, interval, and report digest when applying its reference. */
 export function readAbsorbedReviewSources(ledger: TaskReadAccess, binding: BoundAbsorption) {
   const { child, close, close_seq, proof } = binding;
+  const bindings = historicalReviewBindings(ledger, child.task_id);
   return proof.review_sources.filter((ref) => {
     const ev = referencedEvent(ledger, child.task_id, ref);
-    const receipt = ev && sourceReceipt(ledger, ev, child, close, close_seq);
+    const receipt = ev && sourceReceipt(ledger, ev, child, close, close_seq, bindings);
     if (
       !receipt ||
       receipt.role !== ref.role ||
@@ -143,7 +146,7 @@ export function readAbsorbedReviewSources(ledger: TaskReadAccess, binding: Bound
     if (!ref.resolved_by) return receipt.status === "pass";
     if (receipt.status !== "blocked" || ref.resolved_by.seq <= ref.seq) return false;
     const resolution = referencedEvent(ledger, child.task_id, ref.resolved_by);
-    const pass = resolution && sourceReceipt(ledger, resolution, child, close, close_seq);
+    const pass = resolution && sourceReceipt(ledger, resolution, child, close, close_seq, bindings);
     return (
       pass?.status === "pass" &&
       pass.role === ref.role &&

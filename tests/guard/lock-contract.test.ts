@@ -172,6 +172,8 @@ test("G2 all amendment scopes and latest freeze have the original physical lock 
       for (const [scope, expected] of cases) {
         ledger.amendSpec({ task_id: lockTask, scope, reason: "fixture" });
         check([...expected]);
+        if (scope === "requirement" || scope === "invariant")
+          confirmSpecFromPrompt(ledger, lockTask, "fixture");
         ledger.freezeSpec({ task_id: lockTask });
         check(all);
       }

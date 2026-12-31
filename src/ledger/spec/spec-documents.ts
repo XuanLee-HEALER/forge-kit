@@ -11,6 +11,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { relativePathWithin } from "../../shared/fs-safe";
 import { sha256Hex, sha256File } from "../../shared/hash";
 import { assumptionsGateEnabled, readSpecAssumptions } from "./spec-assumptions";
+import { specReconfirmationTarget } from "./spec-confirmation";
 import { readSpecOnce } from "./spec-read-scope";
 import { usesV05, type TaskReadAccess, type TaskSpecState } from "../base/types";
 
@@ -21,7 +22,7 @@ function relativeSpecPath(root: string, path: string): string | null {
 }
 
 /** Resolve a specification directory and return its canonical workbench-relative spelling. */
-function resolveSpecDirectory(wbReal: string, rawDir: string) {
+export function resolveSpecDirectory(wbReal: string, rawDir: string) {
   const absDir = resolve(wbReal, rawDir);
   if (!existsSync(absDir)) {
     throw new Error(`Spec directory does not exist: ${rawDir}`);
@@ -76,8 +77,17 @@ export function readFreezeDocuments(
   wbReal: string,
   previous: TaskSpecState,
 ) {
-  const rawDir = params.spec_dir?.trim() || previous.spec_dir || join(".workbench", "specs", params.task_id);
+  const target = specReconfirmationTarget(ledger, params.task_id, previous);
+  const pending = target?.pending ? target : null;
+  const rawDir = pending
+    ? (params.spec_dir ?? pending.specDir)
+    : params.spec_dir?.trim() || previous.spec_dir || join(".workbench", "specs", params.task_id);
   const { realDir, relDir } = resolveSpecDirectory(wbReal, rawDir);
+  if (pending && relDir !== pending.specDir)
+    throw new Error(
+      "Refreeze specification directory must match the amendment confirmation target; use amend --spec-dir before reconfirming",
+    );
+
   const lightweight = previous.files
     ? Object.hasOwn(previous.files, "scope")
     : task.verification_depth === "targeted" && usesV05(ledger, params.task_id);
@@ -132,6 +142,7 @@ export function readFreezeDocuments(
 
   return {
     relDir,
+    reconfirmationSeq: pending?.seq,
     lightweight,
     specsOnly,
     files,
@@ -151,11 +162,13 @@ export function findSpecDocumentDrift(
   specsOnly: boolean,
   files: Record<string, string>,
   hashes: Record<string, string>,
+  fresh = false,
 ) {
-  const { value, paths } = readSpecOnce(
-    () => JSON.stringify(["documents", root, specDir, specsOnly, files, hashes]),
-    () => captureReadPaths(() => inspectSpecDocumentDrift(root, specDir, specsOnly, files, hashes)),
-  );
+  const read = () =>
+    captureReadPaths(() => inspectSpecDocumentDrift(root, specDir, specsOnly, files, hashes));
+  const { value, paths } = fresh
+    ? read()
+    : readSpecOnce(() => JSON.stringify(["documents", root, specDir, specsOnly, files, hashes]), read);
   for (const [path, kind] of paths) observePath(path, kind);
   return value;
 }

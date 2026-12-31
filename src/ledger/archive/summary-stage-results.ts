@@ -1,3 +1,5 @@
+import { bindingRoles, type ReviewBinding } from "../spec/review-floors";
+import type { ReviewRole } from "../../workbench/config";
 import { decodeGateSnapshot, type GateSnapshotAttachment } from "../readiness/gate-snapshot";
 import { normalizeReviewRole, type EventRecord } from "../base/types";
 import type { Stage } from "../cost-facts/usage";
@@ -87,12 +89,33 @@ function reviewFreeze(result: TimedResult, freezes: ReadonlySet<number>) {
   return typeof seq === "number" && freezes.has(seq) && seq < result.event.seq ? seq : NaN;
 }
 
+function reviewFloor(result: TimedResult, binding: ReviewBinding) {
+  const role = normalizeReviewRole(typeof result.meta.role === "string" ? result.meta.role : undefined);
+  const roles = bindingRoles(binding, result.event.repo);
+  return roles ? roles[role as ReviewRole] : binding.floor;
+}
+
+function issuedReviewFloor(
+  result: TimedResult,
+  freeze: number,
+  bindings: ReadonlyMap<number, ReviewBinding>,
+) {
+  const binding = bindings.get(freeze);
+  if (!binding || result.event.seq >= binding.until) return undefined;
+  const floor = reviewFloor(result, binding);
+  return floor !== undefined && result.event.seq >= floor && result.meta.review_floor_seq === floor
+    ? floor
+    : undefined;
+}
+
 /** Resolve only explicitly referenced issues with matching scope and proved range. */
 function repairsReview(
   pass: TimedResult,
   issue: TimedResult,
   attachments: GateSnapshotAttachment[],
   freezes: ReadonlySet<number>,
+  bindings: ReadonlyMap<number, ReviewBinding> | undefined,
+  currentFreeze: number,
 ) {
   const passFreeze = reviewFreeze(pass, freezes);
   const issueFreeze = reviewFreeze(issue, freezes);
@@ -112,6 +135,17 @@ function repairsReview(
   )
     return false;
 
+  if (bindings && passFreeze !== undefined && issueFreeze !== undefined) {
+    const currentBinding = bindings.get(currentFreeze);
+    if (!currentBinding) return false;
+    for (const [result, freeze] of [
+      [pass, passFreeze],
+      [issue, issueFreeze],
+    ] as const) {
+      const floor = issuedReviewFloor(result, freeze, bindings);
+      if (floor === undefined || floor !== reviewFloor(result, currentBinding)) return false;
+    }
+  }
   const passBase = pass.meta.base ?? pass.meta.base_sha;
   const passHead = pass.meta.head ?? pass.meta.head_sha ?? pass.event.sha;
   const issueBase = issue.meta.base ?? issue.meta.base_sha;
@@ -130,23 +164,47 @@ function repairsReview(
   )
     return false;
 
-  const gate = attachments.find(
-    (row) =>
-      row.repo === pass.event.repo &&
-      row.branch === pass.event.branch &&
-      row.freeze_seq === pass.meta.freeze_seq,
-  )?.stages.review;
+  const gate =
+    passFreeze === undefined
+      ? undefined
+      : attachments.find(
+          (row) =>
+            row.repo === pass.event.repo &&
+            row.branch === pass.event.branch &&
+            row.freeze_seq === currentFreeze,
+        )?.stages.review;
   if (gate?.state === "fail") return false;
 
   // Equality establishes a full repeat or a repair immediately after a blocked prefix.
   if (passBase === issueBase && passHead === issueHead) return true;
   if (passBase === issueHead) return issue.meta.report_status === "blocked" && passHead !== issueBase;
 
-  // The recorded gate checked Git ancestry and resolved issues for this attachment and freeze.
-  return passFreeze !== undefined && gate?.state === "pass";
+  // The recorded gate checked Git ancestry and resolved issues on this attachment's
+  // current floor, including retained receipts from an earlier freeze.
+  return (
+    passFreeze !== undefined &&
+    (bindings !== undefined || passFreeze === currentFreeze) &&
+    gate?.state === "pass"
+  );
 }
 
-/** Find an eligible close-only delivery window from same-cycle results and exact recorded review waivers. */
+/** Keep issues and dispositions on an unchanged repository/role floor across amendment cycles. */
+function retainedReviews(
+  history: { reviews: TimedResult[]; freezes: ReadonlySet<number> },
+  currentFreeze: number,
+  bindings: ReadonlyMap<number, ReviewBinding>,
+) {
+  const binding = bindings.get(currentFreeze);
+  if (!binding?.roles) return [];
+  return history.reviews.filter((review) => {
+    const freeze = reviewFreeze(review, history.freezes);
+    if (freeze === undefined || Number.isNaN(freeze)) return false;
+    const currentFloor = reviewFloor(review, binding);
+    return currentFloor !== undefined && issuedReviewFloor(review, freeze, bindings) === currentFloor;
+  });
+}
+
+/** Infer delivery from actual cycle timing while resolving reviews on their unchanged historical floors. */
 export function deliveryStart(
   results: TimedResult[],
   closed: EventRecord,
@@ -154,6 +212,8 @@ export function deliveryStart(
   freezes: ReadonlySet<number>,
   lastFreeze: number,
   endpoint: string,
+  bindings?: ReadonlyMap<number, ReviewBinding>,
+  history?: { reviews: TimedResult[]; freezes: ReadonlySet<number> },
 ) {
   if (!Number.isFinite(frozen)) return undefined;
   const { snapshot, status, force_incomplete, force_reason } = decodeGateSnapshot(
@@ -168,7 +228,18 @@ export function deliveryStart(
         (snapshot && (snapshot.endpoint !== endpoint || snapshot.readiness.state !== "pass"))))
   )
     return undefined;
-  const attachments = snapshot?.attachments ?? [];
+  const currentFreeze = Math.max(...freezes);
+  // Only the selected close snapshot at the effective freeze can attest the
+  // active review scope or the ancestry checks for retained receipts.
+  const currentSnapshot =
+    snapshot?.endpoint === endpoint &&
+    snapshot.spec.freeze_seq === currentFreeze &&
+    snapshot.attachments.every((row) => row.freeze_seq === currentFreeze)
+      ? snapshot
+      : undefined;
+  const attachments = currentSnapshot?.attachments ?? [];
+  const activeScope =
+    currentSnapshot && new Set(attachments.map((row) => JSON.stringify([row.repo, row.branch])));
   const waivers = new Set(
     attachments.flatMap((row) => row.review_waivers.map(({ review_seq }) => review_seq)),
   );
@@ -176,11 +247,28 @@ export function deliveryStart(
   const unresolvedVerifications = new Set<string>();
   let passed = false;
   let latest = -Infinity;
-  for (const result of results.toSorted((a, b) => a.event.seq - b.event.seq)) {
-    if (time(result.event.ts) < frozen || result.meta.reused === true || result.meta.reused_from) continue;
-    const ended = result.end !== undefined && result.end >= frozen ? result.end : undefined;
+  const prior = history && bindings ? retainedReviews(history, currentFreeze, bindings) : [];
+  const priorSet = new Set(prior);
+  const historicalFreezes = new Set([...freezes, ...(history?.freezes ?? [])]);
+  for (const result of [...prior, ...results].sort((a, b) => a.event.seq - b.event.seq)) {
+    const historical = priorSet.has(result);
+    if (
+      (!historical && time(result.event.ts) < frozen) ||
+      result.meta.reused === true ||
+      result.meta.reused_from
+    )
+      continue;
+    const ended = !historical && result.end !== undefined && result.end >= frozen ? result.end : undefined;
     if (ended !== undefined) latest = Math.max(latest, ended);
     if (!result.status) continue;
+    if (
+      result.kind === "review" &&
+      activeScope &&
+      result.event.repo &&
+      result.event.branch &&
+      !activeScope.has(JSON.stringify([result.event.repo, result.event.branch]))
+    )
+      continue;
     if (
       result.status === "pass" &&
       ended !== undefined &&
@@ -195,7 +283,12 @@ export function deliveryStart(
         for (const [, reference] of result.summary?.matchAll(/(?:\bseq\s+|#)([1-9]\d*)\b/gi) ?? []) {
           const seq = Number(reference);
           const issue = unresolvedReviews.get(seq);
-          if (issue && repairsReview(result, issue, attachments, freezes)) unresolvedReviews.delete(seq);
+          if (
+            issue &&
+            !Number.isNaN(reviewFreeze(result, historical ? historicalFreezes : freezes)) &&
+            repairsReview(result, issue, attachments, historicalFreezes, bindings, currentFreeze)
+          )
+            unresolvedReviews.delete(seq);
         }
       }
     } else {

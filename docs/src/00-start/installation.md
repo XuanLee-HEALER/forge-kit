@@ -15,7 +15,7 @@ forge --version
 
 如尚未安装 Git，可运行 `xcode-select --install`。Bun 的安装指南见 [bun.sh](https://bun.sh/)。
 
-本书对应 v0.13.31 源码基线。下面以已发布的 v0.13.28 归档演示固定版本安装；待新版本正式发布后，再使用对应发行标签和归档。安装特定版本、指定目录，或查看完整参数时，可以先保存脚本到本地。
+本书对应 v0.13.32 源码基线。下面以已发布的 v0.13.28 归档演示固定版本安装；待新版本正式发布后，再使用对应发行标签和归档。安装特定版本、指定目录，或查看完整参数时，可以先保存脚本到本地。
 
 ```sh
 curl -fsSLO "https://github.com/${release_repo}/releases/latest/download/install.sh"

@@ -49,6 +49,14 @@ export const frozenLockShapeSql = `CASE WHEN json_valid(payload_json)
   )
   ELSE 0 END`;
 
+/** Decode the recorded repository, path and commit identity shared by lock and review history. */
+export function readGitlinkIdentity(key: string): [string, string, string] {
+  const tuple: unknown = JSON.parse(key);
+  if (!Array.isArray(tuple) || tuple.length !== 3 || !tuple.every((part) => typeof part === "string"))
+    throw new Error("Invalid recorded specification freeze");
+  return [tuple[0], tuple[1], tuple[2]];
+}
+
 export function requireFrozenLockShape(valid: number) {
   if (!valid) throw new Error("Invalid recorded specification freeze");
 }

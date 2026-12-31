@@ -5,9 +5,10 @@ Resolve every OPEN with the operator before freezing. See the grill skill for ta
 For new full tasks, present ssot.md and wait for the operator to send a single line
 "confirm spec <task_id>" in the root chat before deriving the other documents.
 The first freeze checks the confirmed path and digest. Reconfirm any edits before that freeze.
-After a requirement amendment to a previously frozen full task, the operator may use
-the same standalone confirmation to confirm the updated SSOT before refreezing or
-to supply a missing confirmation for the current SSOT after refreezing.`;
+After a requirement or invariant amendment to a previously frozen full task, the operator
+must reconfirm the SSOT with the same standalone confirmation before refreezing.
+To migrate the specification directory, pre-bind the new directory with amend --spec-dir
+before reconfirming. Historical refreezes may still receive a missing confirmation.`;
 
 export const reviewRecordUsage =
   "<task_id> [--repo <repo>] [--branch <branch>] --role <business|quality|simplify|comments> [--base <sha>] [--head <sha>] --status <pass|blocked|incomplete> [--risk <L1|L2|L3>] [--open-issues <ids>] --report <file> --summary <text> [--session-id <uuid>] [--model <name>] [--effort <level>]";
@@ -278,7 +279,9 @@ Commands:
   retarget     <task_id> --endpoint <local|push|pr|fat|prod> [--depth <targeted|full>] --reason <text>
               Child endpoints: local, push, fat only. Top-level retarget excludes push.
   freeze      <task_id> [--spec-dir <dir>] [--lock-tests <glob>]... (alias: spec-freeze)
-  amend       <task_id> --scope <requirement|invariant|tech_spec|test_spec|addendum> --reason <text>
+  amend       <task_id> --scope <requirement|invariant|tech_spec|test_spec|addendum> --reason <text> [--repo <repo>]... [--spec-dir <dir>]
+              Repeat --repo for attached repositories (default: all task repositories).
+              --spec-dir pre-binds the target for full requirement/invariant reconfirmation.
               addendum permits new Markdown entries and derived spec updates in full mode.
               Preserve the original SSOT and earlier entries; independently review compatibility.
               Conflicting changes require requirement/invariant amendment and full review.

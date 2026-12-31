@@ -1,3 +1,4 @@
+import { historicalReviewBindings } from "../spec/spec-state";
 import {
   evidenceSource,
   normalizeReviewRole,
@@ -40,7 +41,10 @@ export type StageResult = {
   summary?: string;
 };
 type Review = StageResult & { session?: string };
-type EvidenceReader = Pick<LedgerReader, "db" | "getTask" | "getTaskEvents" | "getTaskRepos">;
+type EvidenceReader = Pick<
+  LedgerReader,
+  "db" | "workbenchRoot" | "getTask" | "getTaskEvents" | "getTaskRepos"
+>;
 
 export function time(value: unknown) {
   return typeof value === "number" ? value : typeof value === "string" ? Date.parse(value) : NaN;
@@ -287,6 +291,7 @@ export function captureEvidence(ledger: EvidenceReader, taskId: string, explicit
         baselineWaivers,
         repos: ledger.getTaskRepos(taskId),
         events,
+        reviewBindings: historicalReviewBindings(ledger, taskId),
         approvalRows,
         anchors: [...anchors].sort(),
         lifecycleSessions,

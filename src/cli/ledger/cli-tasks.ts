@@ -197,16 +197,18 @@ export const taskCommands = {
   amend(
     ledger: Ledger,
     task_id: string | undefined,
-    values: { scope?: string; reason?: string; actor: string },
+    values: { scope?: string; reason?: string; repo?: string[]; specDir?: string; actor: string },
   ) {
     if (!task_id || !values.scope || !values.reason) {
       throw new Error(
-        "Usage: forge ledger amend <task_id> --scope <requirement|invariant|tech_spec|test_spec|addendum> --reason <text>",
+        "Usage: forge ledger amend <task_id> --scope <requirement|invariant|tech_spec|test_spec|addendum> --reason <text> [--repo <repo>]... [--spec-dir <dir>]",
       );
     }
     const res = ledger.amendSpec({
       task_id,
       scope: values.scope as SpecAmendScope,
+      repos: values.repo,
+      spec_dir: values.specDir,
       session_id: lifecycleSession(),
       reason: values.reason,
       actor: values.actor,

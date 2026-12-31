@@ -9,12 +9,12 @@ import { readSpecAssumptions } from "./spec-assumptions";
 import { checkRefreezeScope } from "./spec-amendment";
 import { latestSpecConfirmation, specConfirmGateEnabled } from "./spec-confirmation";
 import { readFreezeDocuments } from "./spec-documents";
+import { withSpecReadScope } from "./spec-read-scope";
 import {
   effectiveTestBaseline,
   lockedTestCoverage,
   readFrozenPayload,
-  nextReviewFloors,
-  uniformReviewFloors,
+  nextFrozenReviewFloors,
 } from "./spec-state";
 import { readTechStackSection, resolveTechStackChecks } from "./tech-stack";
 import { appendEventInTx, withImmediateTx } from "../base/transactions";
@@ -27,7 +27,7 @@ import type {
   TaskSpecState,
 } from "../base/types";
 
-/** Record the exact SSOT approved by an operator's root-session prompt or reconfirm it following a requirement amendment. */
+/** Record the exact SSOT approved by an operator's root-session prompt or reconfirm it following a requirement or invariant amendment. */
 export function confirmSpecFromPrompt(
   ledger: LedgerReader,
   taskId: string,
@@ -71,7 +71,7 @@ export function freezeSpec(
     session_id?: string | null;
   },
 ): { event: EventRecord; spec: TaskSpecState } {
-  const ev = withImmediateTx(ledger.db, () => {
+  const prepare = (): SpecFrozenPayload => {
     const task = ledger.getTask(params.task_id);
     if (!task) throw new Error(`Task not found: ${params.task_id}`);
     if (task.status !== "OPEN") {
@@ -244,16 +244,19 @@ export function freezeSpec(
         ? readSpecAssumptions(assumptionsBytes, files[assumptionsDocument])
         : null;
     if (
-      prevSpec.freeze_seq === null &&
       !lightweight &&
-      task.verification_depth !== "targeted" &&
-      specConfirmGateEnabled(ledger, params.task_id)
+      (documents.reconfirmationSeq !== undefined ||
+        (prevSpec.freeze_seq === null &&
+          task.verification_depth !== "targeted" &&
+          specConfirmGateEnabled(ledger, params.task_id)))
     ) {
-      const confirmation = latestSpecConfirmation(ledger, params.task_id)?.payload;
+      const confirmation = latestSpecConfirmation(ledger, params.task_id);
       if (
-        confirmation?.spec_dir !== relDir ||
-        confirmation.doc_path !== files.ssot ||
-        confirmation.doc_sha256 !== hashes.ssot
+        !confirmation ||
+        (documents.reconfirmationSeq !== undefined && confirmation.seq <= documents.reconfirmationSeq) ||
+        confirmation.payload.spec_dir !== relDir ||
+        confirmation.payload.doc_path !== files.ssot ||
+        confirmation.payload.doc_sha256 !== hashes.ssot
       ) {
         throw new Error(
           `当前 ${files.ssot} 需要操作者确认。请向操作者展示 SSOT 或本次改动，等待其在主会话聊天框单独发送一行「确认规格 ${params.task_id}」或「confirm spec ${params.task_id}」。`,
@@ -264,11 +267,8 @@ export function freezeSpec(
       .query<{ seq: number }, [string]>("SELECT seq FROM events WHERE task_id=? ORDER BY seq DESC LIMIT 1")
       .get(params.task_id);
     const seq = (last?.seq ?? 0) + 1;
-    const payload: SpecFrozenPayload = {
-      review_floor_seq:
-        prevSpec.freeze_seq === null
-          ? uniformReviewFloors(seq)
-          : nextReviewFloors(prevSpec.review_floor_seq, prevSpec.amend_scopes, seq),
+    return {
+      review_floor_seq: nextFrozenReviewFloors(ledger, params.task_id, seq, activeRepos),
       ...(documents.addendumBytes && { addendum_bytes: documents.addendumBytes.length }),
       ...(specsOnly && { specs_only: true }),
       ...(assumptions && { assumptions }),
@@ -286,6 +286,9 @@ export function freezeSpec(
       locked_test_revisions: snapshot.revisions,
       tracked_locked_tests: snapshot.tracked,
     };
+  };
+  const ev = withImmediateTx(ledger.db, () => {
+    const payload = withSpecReadScope(prepare);
     return appendEventInTx(ledger.db, {
       task_id: params.task_id,
       event_type: "SPEC_FROZEN",

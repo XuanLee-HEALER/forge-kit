@@ -44,16 +44,24 @@ function nativeReviewEvents(ledger: LedgerReader, current: ReviewTarget, floor: 
 /** Read native blocked contributions and their two latest issue lists within each role's window. */
 function convergenceWindows(ledger: LedgerReader, current: ReviewTarget) {
   const boundary = ledger.db
-    .query<{ seq: number }, [string, number]>(
+    .query<{ seq: number }, [string, number, string | null]>(
       `SELECT seq FROM events
        WHERE task_id=? AND seq<? AND (
-         event_type='SPEC_CONFIRMED' OR (
-           event_type='SPEC_AMENDED' AND CASE WHEN json_valid(payload_json)
-             THEN json_extract(payload_json, '$.scope') IN ('requirement', 'invariant') END
-         )
+         (event_type='SPEC_CONFIRMED' AND NOT EXISTS (
+           SELECT 1 FROM events AS pending WHERE pending.task_id=events.task_id
+             AND pending.seq < events.seq AND pending.event_type='SPEC_AMENDED'
+             AND pending.seq > COALESCE((SELECT MAX(frozen.seq) FROM events AS frozen
+               WHERE frozen.task_id=events.task_id AND frozen.event_type='SPEC_FROZEN'
+                 AND frozen.seq<events.seq), 0)
+             AND CASE WHEN json_valid(pending.payload_json)
+               THEN json_extract(pending.payload_json, '$.scope') IN ('requirement', 'invariant') END
+         )) OR (event_type='SPEC_AMENDED' AND CASE WHEN json_valid(payload_json)
+             THEN json_extract(payload_json, '$.scope') IN ('requirement', 'invariant')
+               AND (json_type(payload_json, '$.repos') IS NULL OR
+                 EXISTS (SELECT 1 FROM json_each(payload_json, '$.repos') WHERE value=?)) END)
        ) ORDER BY seq DESC LIMIT 1`,
     )
-    .get(current.task_id, current.seq);
+    .get(current.task_id, current.seq, current.repo);
   const resumes = resumeBoundaries(ledger, current);
   const bindings = historicalReviewBindings(ledger, current.task_id);
   const passed = new Set<string>();
@@ -63,7 +71,7 @@ function convergenceWindows(ledger: LedgerReader, current: ReviewTarget) {
     current,
     Math.max(boundary?.seq ?? 0, resumes.get(null) ?? 0),
   )) {
-    const review = readHistoricalReviewReceipt(event, bindings);
+    const review = readHistoricalReviewReceipt(event, bindings, current.repo);
     if (!review || passed.has(review.role) || event.seq <= resumeFloor(resumes, review.role)) continue;
     const issues = review.open_issues;
     if (issues !== undefined && (review.status !== "blocked" || !validOpenIssues(issues))) continue;
@@ -97,10 +105,15 @@ export function convergenceStall(ledger: LedgerReader, current: ReviewTarget, ro
 /** Read current-freeze L3 contributions, retaining the shared pass boundary across role resets. */
 export function l3Contributions(ledger: LedgerReader, current: ReviewTarget, spec: TaskSpecState) {
   const resumes = resumeBoundaries(ledger, current);
-  const floor = Math.max(minimumReviewFloor(spec) - 1, spec.freeze_seq ?? 0, resumes.get(null) ?? 0);
+  const bindings = historicalReviewBindings(ledger, current.task_id);
+  const floor = Math.max(
+    minimumReviewFloor(spec, current.repo, bindings) - 1,
+    spec.freeze_seq ?? 0,
+    resumes.get(null) ?? 0,
+  );
   const blocked = new Map<string, number[]>();
   for (const event of nativeReviewEvents(ledger, current, floor)) {
-    const review = readReviewReceipt(event, spec, ledger);
+    const review = readReviewReceipt(event, spec, ledger, bindings);
     if (!review?.native) continue;
     if (review.status === "pass") break;
     if (review.status === "blocked" && event.seq > resumeFloor(resumes, review.role)) {

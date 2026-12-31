@@ -90,6 +90,9 @@ export interface SpecAmendedPayload {
   scope: SpecAmendScope;
   reason: string;
   stale_stages: string[];
+  repos?: string[];
+  review_repo_aliases?: { attach_seq: number; repo: string }[];
+  spec_dir?: string;
 }
 
 export interface SpecConfirmedPayload {

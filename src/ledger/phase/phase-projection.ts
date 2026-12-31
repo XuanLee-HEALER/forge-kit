@@ -1,3 +1,4 @@
+import { withSpecReadScope } from "../spec/spec-read-scope";
 import { isGitAncestor, readGitBranchHead, resolveGitCommit } from "../../git/range-changes";
 import { canonicalRepoPath } from "../../workbench/config";
 import type { TaskReadAccess, TaskRepoRecord } from "../base/types";
@@ -116,6 +117,15 @@ export function projectPhase(
   taskId: string,
   closingHeads: readonly ClosingHead[] = [],
   verificationProjection = false,
+): PhaseProjection | undefined {
+  return withSpecReadScope(() => replayPhase(ledger, taskId, closingHeads, verificationProjection));
+}
+
+function replayPhase(
+  ledger: TaskReadAccess,
+  taskId: string,
+  closingHeads: readonly ClosingHead[],
+  verificationProjection: boolean,
 ): PhaseProjection | undefined {
   if (!phaseEnabled(ledger, taskId)) return;
   const events = ledger.getTaskEvents(taskId);

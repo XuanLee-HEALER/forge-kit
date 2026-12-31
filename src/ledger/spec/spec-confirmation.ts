@@ -1,4 +1,4 @@
-import type { SpecConfirmedPayload, TaskReadAccess } from "../base/types";
+import type { SpecConfirmedPayload, TaskReadAccess, TaskSpecState } from "../base/types";
 
 /** Keep pre-gate task openings on their original freeze policy. */
 export function specConfirmGateEnabled(ledger: TaskReadAccess, taskId: string): boolean {
@@ -33,4 +33,26 @@ export function latestSpecConfirmation(ledger: TaskReadAccess, taskId: string, t
     // A malformed receipt cannot authorize a freeze.
   }
   return null;
+}
+
+/** Find the latest relevant amendment and the last explicitly bound directory in the open round. */
+export function specReconfirmationTarget(ledger: TaskReadAccess, taskId: string, spec: TaskSpecState) {
+  if (spec.freeze_seq === null || !spec.spec_dir || !spec.files?.ssot) return null;
+  const freezeSeq = spec.freeze_seq;
+  const amendments = ledger.db
+    .query<{ seq: number; spec_dir: string | null }, [string, string]>(
+      `SELECT seq, json_extract(payload_json, '$.spec_dir') AS spec_dir FROM events
+        WHERE task_id=? AND event_type='SPEC_AMENDED'
+          AND seq > (SELECT MIN(seq) FROM events WHERE task_id=? AND event_type='SPEC_FROZEN')
+          AND json_extract(payload_json, '$.scope') IN ('requirement', 'invariant')
+          AND json_type(payload_json, '$.reason')='text'
+          AND trim(json_extract(payload_json, '$.reason')) <> ''
+        ORDER BY seq DESC`,
+    )
+    .all(taskId, taskId);
+  const latest = amendments[0];
+  if (!latest) return null;
+  const pending = latest.seq > freezeSeq;
+  const explicitDir = amendments.find((item) => item.seq > freezeSeq && item.spec_dir !== null);
+  return { seq: latest.seq, pending, specDir: explicitDir?.spec_dir ?? spec.spec_dir };
 }

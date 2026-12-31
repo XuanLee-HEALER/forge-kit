@@ -1,3 +1,4 @@
+import { withSpecReadScope } from "../spec/spec-read-scope";
 import { existsSync } from "../../shared/read-observer";
 import { join } from "node:path";
 import { canonicalRepoPath, loadShipPolicy } from "../../workbench/config";
@@ -42,6 +43,10 @@ export function checkReadiness(ledger: TaskQueryReader, params: ReadinessParams,
 
 /** Inspect the same readiness evaluation with its individual gate results and binding context. */
 export function inspectReadiness(ledger: TaskQueryReader, params: ReadinessParams, closing: boolean) {
+  return withSpecReadScope(() => inspectReadinessSnapshot(ledger, params, closing));
+}
+
+function inspectReadinessSnapshot(ledger: TaskQueryReader, params: ReadinessParams, closing: boolean) {
   const task = ledger.getTask(params.task_id);
   if (!task) {
     return {

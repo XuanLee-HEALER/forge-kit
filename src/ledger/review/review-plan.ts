@@ -1,3 +1,4 @@
+import { withSpecReadScope } from "../spec/spec-read-scope";
 import {
   type GitRangeChange,
   gitRangePaths,
@@ -170,7 +171,7 @@ function addChange(stats: Stats, change: GitRangeChange, excluded: ExcludedSampl
 }
 
 /** Plan independent review from a unique mounted branch and an ordered range of fixed Git objects. */
-export async function reviewPlan(ledger: LedgerReader, taskId: string, options: PlanOptions) {
+function prepareReviewPlan(ledger: LedgerReader, taskId: string, options: PlanOptions) {
   const task = ledger.getTask(taskId);
   if (!task) throw new Error("Unknown task: " + taskId);
   if (options.repo === "" || options.branch === "") throw new Error("Expected a nonempty repo or branch");
@@ -319,6 +320,24 @@ export async function reviewPlan(ledger: LedgerReader, taskId: string, options: 
       for (const role of required_roles) add({ base: baseline, head: liveHead }, role);
     } else add({ base: baseline, head: liveHead });
   }
+  const dispatch = dispatchReviewRanges(dir, ranges.values(), baseline, liveHead, ancestor, blockers);
+  const review_waivers = readEffectiveReviewWaivers(ledger, attachment, spec);
+  return {
+    base,
+    head,
+    dir,
+    entries,
+    ranges,
+    dispatch,
+    explicit,
+    output: { repo, branch, required_roles, blockers, review_waivers },
+  };
+}
+
+export async function reviewPlan(ledger: LedgerReader, taskId: string, options: PlanOptions) {
+  const { base, head, dir, entries, ranges, dispatch, explicit, output } = withSpecReadScope(() =>
+    prepareReviewPlan(ledger, taskId, options),
+  );
   const statsByRange = new Map<string, Awaited<ReturnType<typeof rangeStats>>>();
   async function sizeRanges(ranges: Iterable<RoleRange>) {
     const sized = [];
@@ -334,20 +353,15 @@ export async function reviewPlan(ledger: LedgerReader, taskId: string, options: 
     return sized;
   }
   const pending_ranges = await sizeRanges(ranges.values());
-  const dispatch = dispatchReviewRanges(dir, ranges.values(), baseline, liveHead, ancestor, blockers);
   const dispatch_ranges = await sizeRanges(dispatch);
   const selected = !explicit ? dispatch_ranges[0] : undefined;
   return {
-    repo,
-    branch,
+    ...output,
     base: selected?.base ?? base,
     head: selected?.head ?? head,
     ...(selected?.stats ?? (await rangeStats(dir, entries))),
-    required_roles,
     pending_ranges,
     dispatch_ranges,
-    blockers,
-    review_waivers: readEffectiveReviewWaivers(ledger, attachment, spec),
   };
 }
 

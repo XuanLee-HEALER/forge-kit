@@ -1,3 +1,7 @@
+import { canonicalRepoPath } from "../../workbench/config";
+import { reviewAliasHistory } from "../../ledger/spec/review-aliases";
+import { recordedRepoPath } from "../../ledger/spec/review-floors";
+import { ReviewHistory } from "../../ledger/spec/review-history";
 import {
   readEvidenceHistoryEvents,
   readHistoryRepositoryLabels,
@@ -5,7 +9,7 @@ import {
   type HistoricalEvent,
 } from "../../ledger/ui-queries/history";
 export { evidenceHistoryEventTypes } from "../../ledger/ui-queries/history";
-import { join, relative, resolve } from "node:path";
+import { join } from "node:path";
 import { isOid } from "../../git/git";
 import { waiverReferenceValid } from "../../ledger/review-facts/baseline-waivers-read";
 import { readReviewReceipt } from "../../ledger/review-facts/review-receipt";
@@ -42,7 +46,6 @@ type Payload = {
   workflow_version?: string;
   stale_stages?: unknown;
   base_sha?: unknown;
-  review_floor_seq?: import("../../ledger/base/types").ReviewFloors;
   meta?: FullVerificationMeta & {
     report_status?: string;
     backend?: unknown;
@@ -71,6 +74,7 @@ type History = { count: number; pass?: Fact; failure?: Fact };
 export type EvidenceHistories = Partial<Record<EvidenceGroup, History>>;
 type State = {
   spec: ReviewSpec;
+  reviewHistory: ReviewHistory;
   stale: Set<string>;
   mounts: Map<string, Map<string, string | null>>;
   overall: EvidenceHistories;
@@ -90,21 +94,18 @@ export type HistoricalEvidence = Pick<
   "overall" | "attachments" | "waivedStages" | "reusedStages" | "retriedStages" | "validatedStageFacts"
 >;
 
-const floorKinds = ["lint", "test", "review", "fat"] as const;
+const floorKinds = ["lint", "test", "fat"] as const;
 const executionKinds = new Set(["lint", "test", "build", "hurl"]);
 const waiverTypes = new Set<string>(waiverEventTypes);
 
 /** Match normalized repository paths and full branch names without reading a checkout. */
 export function evidenceBinding(root: string, repo: string, branch: string) {
-  return JSON.stringify([normalizeRepo(root, repo), branch]);
+  return JSON.stringify([recordedRepoPath(root, repo), branch]);
 }
 
-function normalizeRepo(root: string, repo: string) {
-  return relative(resolve(root), resolve(root, repo)) || ".";
-}
-
-function newState(taskId: string, includeStages: boolean): State {
+function newState(taskId: string, includeStages: boolean, reviewHistory: ReviewHistory): State {
   return {
+    reviewHistory,
     spec: {
       task_id: taskId,
       state: "NONE",
@@ -344,7 +345,7 @@ function applyEvidence(
   }
 
   if (original.branch && source === "subagent" && reviewFactKind(data) === "review") {
-    const review = readReviewReceipt(event, spec);
+    const review = readReviewReceipt({ ...event, repo }, spec, undefined, state.reviewHistory.bindings);
     if (review) add("review", review.status === "pass" ? "pass" : "fail", review.role);
   }
 
@@ -385,6 +386,7 @@ function applyEvent(
   repositories: () => readonly string[],
 ) {
   const root = ledger.workbenchRoot;
+  const mountRepo = state.reviewHistory.apply(event);
   const data = JSON.parse(event.payload_json) as Payload | null;
   if (!data || typeof data !== "object" || Array.isArray(data)) return;
   switch (event.event_type) {
@@ -400,7 +402,7 @@ function applyEvent(
     case "REPO_ATTACHED":
     case "REPO_DETACHED": {
       if (!event.repo || !event.branch) break;
-      const repo = normalizeRepo(root, event.repo);
+      const repo = mountRepo ?? recordedRepoPath(root, event.repo);
       const branches = state.mounts.get(repo) ?? new Map<string, string | null>();
       if (event.event_type === "REPO_ATTACHED")
         branches.set(
@@ -415,7 +417,7 @@ function applyEvent(
       for (const kind of floorKinds)
         if (state.spec.freeze_seq === null || state.stale.has(kind))
           state.spec.evidence_floor_seq[kind] = event.seq;
-      state.spec.review_floor_seq = data.review_floor_seq;
+      state.spec.evidence_floor_seq.review = state.reviewHistory.floor;
       state.spec.state = "FROZEN";
       state.spec.freeze_seq = event.seq;
       state.stale.clear();
@@ -427,46 +429,70 @@ function applyEvent(
       break;
     case "EVIDENCE_CAPTURED":
       if (event.repo)
-        applyEvidence(ledger, state, event, data, normalizeRepo(root, event.repo), repositories);
+        applyEvidence(
+          ledger,
+          state,
+          event,
+          data,
+          state.reviewHistory.repoForEvidence(event.repo, event.branch),
+          repositories,
+        );
       break;
     default:
       if (waiverTypes.has(event.event_type)) applyWaiver(state, event, data as unknown as Waiver);
   }
 }
 
-/** Fold ordered ledger history once for an overview or one detail, rechecking historical Git evidence only for mixed receipts. */
+/** Buffer one task's ordered stream so recorded legacy identities can resolve earlier facts. */
+function* taskHistoryGroups(rows: Iterable<HistoricalEvent>) {
+  let group: HistoricalEvent[] = [];
+  for (const row of rows) {
+    if (group.length && group[0].task_id !== row.task_id) {
+      yield group;
+      group = [];
+    }
+    group.push(row);
+  }
+  if (group.length) yield group;
+}
+
+/** Fold ordered ledger history for an overview or detail, checking Git only for mixed receipts. */
 export function evidenceHistory(ledger: ReadLedger, taskId?: string) {
   const rows = readEvidenceHistoryEvents(ledger.db, taskId);
   let configured: string[] | undefined;
-  let labels: string[] | undefined;
-  let repositories: () => readonly string[];
   const histories = new Map<string, HistoricalEvidence>();
-  let state: State | undefined;
-  for (const event of rows) {
-    if (state?.spec.task_id !== event.task_id) {
-      state = newState(event.task_id, taskId !== undefined);
-      labels = undefined;
-      repositories = () => {
-        if (labels) return labels;
-        const recorded = readHistoryRepositoryLabels(ledger.db, state!.spec.task_id);
-        const known = diagnosticRepositories(ledger.workbenchRoot, recorded, false);
-        if (!liveDiagnosticRepositories(ledger.getTask(state!.spec.task_id)?.status)) return (labels = known);
-        configured ??= diagnosticRepositories(ledger.workbenchRoot, [], true);
-        return (labels = [...new Set([...known, ...configured])]);
-      };
-      histories.set(event.task_id, {
-        overall: state.overall,
-        attachments: state.attachments,
-        waivedStages: state.waivedStages,
-        reusedStages: state.reusedStages,
-        retriedStages: state.retriedStages,
-        validatedStageFacts: state.validatedStageFacts,
-      });
-    }
-    try {
-      applyEvent(ledger, state, event, repositories!);
-    } catch {
-      // A malformed event cannot attest historical evidence.
+  for (const events of taskHistoryGroups(rows)) {
+    const id = events[0].task_id;
+    const live = liveDiagnosticRepositories(ledger.getTask(id)?.status);
+    const review = new ReviewHistory(
+      ledger.workbenchRoot,
+      reviewAliasHistory(ledger.workbenchRoot, events),
+      live ? (repo) => canonicalRepoPath(ledger.workbenchRoot, repo) : undefined,
+    );
+    const state = newState(id, taskId !== undefined, review);
+    let labels: string[] | undefined;
+    const repositories = () => {
+      if (labels) return labels;
+      const recorded = readHistoryRepositoryLabels(ledger.db, id);
+      const known = diagnosticRepositories(ledger.workbenchRoot, recorded, false);
+      if (!live) return (labels = known);
+      configured ??= diagnosticRepositories(ledger.workbenchRoot, [], true);
+      return (labels = [...new Set([...known, ...configured])]);
+    };
+    histories.set(id, {
+      overall: state.overall,
+      attachments: state.attachments,
+      waivedStages: state.waivedStages,
+      reusedStages: state.reusedStages,
+      retriedStages: state.retriedStages,
+      validatedStageFacts: state.validatedStageFacts,
+    });
+    for (const event of events) {
+      try {
+        applyEvent(ledger, state, event, repositories);
+      } catch {
+        // A malformed event cannot attest historical evidence.
+      }
     }
   }
   return histories;

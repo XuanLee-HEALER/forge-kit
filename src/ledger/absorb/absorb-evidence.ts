@@ -1,3 +1,4 @@
+import { bindingRoles } from "../spec/review-floors";
 import { RangeError as GitRangeError, withObjectReader } from "../../git/range-objects";
 import { resolveVerificationForRepo } from "../../workbench/instance";
 import { installedInstance } from "../../workflow/workflow-config";
@@ -58,7 +59,9 @@ export function planEvidence(
     spec.freeze_seq === null
       ? undefined
       : historicalReviewBindings(ledger, parent.task_id).get(spec.freeze_seq);
-  const parentReviewFloors = frozenParent ? parentReviewBinding?.roles : spec.review_floor_seq;
+  const parentReviewFloors = frozenParent
+    ? parentReviewBinding && bindingRoles(parentReviewBinding, parent.repo)
+    : spec.review_floor_seq;
   const native = parentReviewFacts(ledger, parent, newHead, spec, dir);
   const evidence = () => {
     const sources = frozenParent ? closedReviewSources(ledger, frozenChild, close, closeEvent.seq, dir) : [];

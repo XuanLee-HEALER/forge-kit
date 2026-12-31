@@ -1,3 +1,4 @@
+import { withSpecReadScope } from "../spec/spec-read-scope";
 import { canonicalRepoPath } from "../../workbench/config";
 import { installedInstance } from "../../workflow/workflow-config";
 import { lifecycleSession } from "../base/session";
@@ -110,8 +111,8 @@ export function startPhase(ledger: TaskReadAccess, taskId: string, options: Star
     return projectPhase(ledger, taskId)!;
   });
 }
-function frozenState(ledger: TaskReadAccess, taskId: string) {
-  const spec = getSpecState(ledger, taskId);
+function frozenState(ledger: TaskReadAccess, taskId: string, freshDocuments = false) {
+  const spec = getSpecState(ledger, taskId, { freshDocuments });
   if (spec.state !== "FROZEN" || spec.freeze_seq === null || spec.drift_detected)
     throw new Error("Phase checkpoint requires a FROZEN specification without drift");
   return { ...spec, freeze_seq: spec.freeze_seq };
@@ -161,39 +162,41 @@ function collectCheckpointTargets(
 /** Sign only a fixed live branch range with actual passing review and verification receipts. */
 export function checkpointPhase(ledger: TaskReadAccess, taskId: string, options: CheckpointOptions) {
   return withImmediateTx(ledger.db, () => {
-    requireOpen(ledger, taskId);
-    const phase = projectPhase(ledger, taskId);
-    if (!phase || phase.current.status !== "ACTIVE")
-      throw new Error("Phase checkpoint requires an ACTIVE phase");
-    if (options.id !== undefined && phaseId(options.id) !== phase.current.phase_id)
-      throw new Error(
-        `Phase ID does not match current ACTIVE phase: use --id ${phase.current.phase_id} or omit --id`,
-      );
-    const summary = phaseText(options.summary, "summary");
-    const next = options.next === undefined ? undefined : phaseText(options.next, "next");
-    const spec = frozenState(ledger, taskId);
-    const policy = canonicalJson(installedInstance(ledger.workbenchRoot)?.review?.value ?? null);
-    const selected = selectAttachments(ledger, taskId, options);
-    const targets = collectCheckpointTargets(ledger, taskId, phase, selected, spec.freeze_seq);
-    const current = projectPhase(ledger, taskId)!;
-    const rechecked = collectCheckpointTargets(ledger, taskId, current, selected, spec.freeze_seq);
-    if (
-      canonicalJson(targets) !== canonicalJson(rechecked) ||
-      canonicalJson(spec) !== canonicalJson(frozenState(ledger, taskId)) ||
-      policy !== canonicalJson(installedInstance(ledger.workbenchRoot)?.review?.value ?? null)
-    )
-      throw new Error("Phase checkpoint inputs changed during validation");
-    for (const [index, attachment] of selected.entries()) {
-      if (phaseGitTarget(ledger, attachment).head !== targets[index].checkpoint_sha)
-        throw new Error("Phase checkpoint HEAD changed during validation");
-    }
-    const payload: PhaseCheckpointed = {
-      phase_id: phase.current.phase_id,
-      freeze_seq: spec.freeze_seq,
-      summary,
-      ...(next === undefined ? {} : { next }),
-      targets,
-    };
+    const payload = withSpecReadScope(() => {
+      requireOpen(ledger, taskId);
+      const phase = projectPhase(ledger, taskId);
+      if (!phase || phase.current.status !== "ACTIVE")
+        throw new Error("Phase checkpoint requires an ACTIVE phase");
+      if (options.id !== undefined && phaseId(options.id) !== phase.current.phase_id)
+        throw new Error(
+          `Phase ID does not match current ACTIVE phase: use --id ${phase.current.phase_id} or omit --id`,
+        );
+      const summary = phaseText(options.summary, "summary");
+      const next = options.next === undefined ? undefined : phaseText(options.next, "next");
+      const spec = frozenState(ledger, taskId);
+      const policy = canonicalJson(installedInstance(ledger.workbenchRoot)?.review?.value ?? null);
+      const selected = selectAttachments(ledger, taskId, options);
+      const targets = collectCheckpointTargets(ledger, taskId, phase, selected, spec.freeze_seq);
+      const current = projectPhase(ledger, taskId)!;
+      const rechecked = collectCheckpointTargets(ledger, taskId, current, selected, spec.freeze_seq);
+      if (
+        canonicalJson(targets) !== canonicalJson(rechecked) ||
+        canonicalJson(spec) !== canonicalJson(frozenState(ledger, taskId, true)) ||
+        policy !== canonicalJson(installedInstance(ledger.workbenchRoot)?.review?.value ?? null)
+      )
+        throw new Error("Phase checkpoint inputs changed during validation");
+      for (const [index, attachment] of selected.entries()) {
+        if (phaseGitTarget(ledger, attachment).head !== targets[index].checkpoint_sha)
+          throw new Error("Phase checkpoint HEAD changed during validation");
+      }
+      return {
+        phase_id: phase.current.phase_id,
+        freeze_seq: spec.freeze_seq,
+        summary,
+        ...(next === undefined ? {} : { next }),
+        targets,
+      } satisfies PhaseCheckpointed;
+    });
     appendEventInTx(ledger.db, {
       task_id: taskId,
       event_type: "PHASE_CHECKPOINTED",

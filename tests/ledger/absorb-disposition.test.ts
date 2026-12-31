@@ -1,6 +1,8 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { existsSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { Ledger } from "../../src/ledger/ledger";
+import { absorb } from "../../src/ledger/absorb/absorb";
 import { snapshot } from "../helpers/ledger-snapshot";
 import { refusal, success } from "../helpers/lifecycle-fixture";
 import {
@@ -64,6 +66,44 @@ function expectChain(f: AbsorbFixture, id = parent) {
 function expectNoGitChanges(repos: AbsorbRepo[], before: ReturnType<AbsorbRepo["gitState"]>[]) {
   expect(repos.map((repo) => repo.gitState())).toEqual(before);
 }
+
+test(
+  "Multi-repo absorb shares one spec replay per task in preparation and rechecks the parent before writing",
+  async () =>
+    withAbsorbFixture((f) => {
+      const repos = prepare(f, 2);
+      for (const { repo } of repos) repo.merge();
+      const ledger = new Ledger(f.s.work);
+      const queries = spyOn(ledger.db, "query");
+      const previous = process.env.CODEX_THREAD_ID;
+      try {
+        process.env.CODEX_THREAD_ID = parentSession;
+        const result = absorb(ledger, parent, { child });
+        expect(result.reused).toBe(false);
+        expect(result.results.map((row) => ({ repo: row.repo, new_head: row.new_head }))).toEqual(
+          repos.map(({ repo, head }) => ({ repo: repo.name, new_head: head })),
+        );
+        const statements = queries.mock.calls.map(([sql]) => sql);
+        const appendIndex = statements.findIndex((sql) => sql.includes("INSERT INTO events ("));
+        expect(appendIndex).toBeGreaterThan(0);
+        const isReplay = (sql: string) =>
+          sql.includes("SELECT id, seq, event_type, payload_json, repo, branch,") &&
+          sql.includes("'SPEC_FROZEN', 'SPEC_AMENDED', 'CHILD_ABSORBED', 'REPO_ATTACHED', 'REPO_DETACHED'");
+        // Preparation reads parent and child once; write-time selection rechecks the parent.
+        expect(statements.slice(0, appendIndex).filter(isReplay)).toHaveLength(3);
+        // The post-commit memory refresh must see the new event for each task.
+        expect(statements.slice(appendIndex + 1).filter(isReplay)).toHaveLength(2);
+      } finally {
+        if (previous === undefined) delete process.env.CODEX_THREAD_ID;
+        else process.env.CODEX_THREAD_ID = previous;
+        queries.mockRestore();
+        ledger.closeDb();
+      }
+      expect(dispositionEvents(f)).toHaveLength(1);
+      expectChain(f);
+    }),
+  timeout,
+);
 
 test(
   "T07 verifies all selected repositories before an atomic multi-repo update",
