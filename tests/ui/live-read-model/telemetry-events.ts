@@ -210,28 +210,29 @@ export async function telemetryEvents(f: Fixture, c: Checks) {
         );
         // Change only the synthetic ledger schema marker. The database and root identities
         // remain bound while actual watcher and projection reads reject the incompatible schema.
-        const db = new Database(alpha.dbPath);
-        const schemaVersion = readLedgerSchemaVersion(db);
-        if (schemaVersion === undefined) {
-          db.close();
-          throw new Error("fixture schema marker missing");
+        function schemaMarker(version?: number) {
+          const db = new Database(alpha.dbPath);
+          try {
+            if (version !== undefined) db.run(`PRAGMA user_version=${version}`);
+            return readLedgerSchemaVersion(db);
+          } finally {
+            db.close();
+          }
         }
+        const schemaVersion = schemaMarker();
+        if (schemaVersion === undefined) throw new Error("fixture schema marker missing");
         try {
           await trigger(
             "instance.health",
-            () => db.run("PRAGMA user_version=0"),
+            () => c.assert("T08 synthetic ledger read fault", schemaMarker(0) === 0),
             () => bodyHas(/工作台离线|工作台暂不可用/),
             (frame) => frame.instance === "alpha" && frame.available === false,
           );
           await until(() => bodyHas(/工作台离线|工作台暂不可用/), Boolean);
           c.assert("T08 independent beta preserved", await page.locator('a[href="/w/beta"]').isVisible());
         } finally {
-          // Restore the fixture even when the failure observation did not converge.
-          try {
-            db.run(`PRAGMA user_version=${schemaVersion}`);
-          } finally {
-            db.close();
-          }
+          // Restore the marker even when the failure observation did not converge.
+          c.assert("T08 synthetic ledger schema restored", schemaMarker(schemaVersion) === schemaVersion);
         }
         const unavailable = frames.findLast(
           (frame) =>
