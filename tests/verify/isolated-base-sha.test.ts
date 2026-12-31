@@ -136,6 +136,7 @@ test("G04 base fetch failure prevents preparation and stages, retry succeeds", (
     writeFileSync(trace.fault, r.base);
     const result = f.verify(r, "--isolated", "--mode", "all");
     expect(result.code).not.toBe(0);
+    expect(result.err + result.out).toContain("checkout preparation");
     expect(result.err + result.out).toContain("fixture baseline fetch refused");
     expect(f.evidence().at(-1)).toMatchObject({
       status: "fail",
@@ -143,7 +144,9 @@ test("G04 base fetch failure prevents preparation and stages, retry succeeds", (
     });
     const failure = f.evidence().at(-1)!;
     expect(failure.meta.log_path).toBeString();
-    expect(readFileSync(String(failure.meta.log_path), "utf8")).toContain("fixture baseline fetch refused");
+    const log = readFileSync(String(failure.meta.log_path), "utf8");
+    expect(log).toContain("checkout preparation");
+    expect(log).toContain("fixture baseline fetch refused");
     expect(f.evidence().filter((e) => e.status === "pass")).toEqual([]);
     expect(probe.rows()).toEqual([]);
     expect(f.events()).toEqual([]);
@@ -171,10 +174,17 @@ test("G04 missing source baseline fails in checkout preparation before actions",
       const result = f.verify(r, "--isolated", "--mode", "all");
       expect(result.code).not.toBe(0);
       expect(result.err + result.out).toMatch(/base|baseline/i);
+      expect(result.err + result.out).toContain("checkout preparation");
+      expect(result.err + result.out).toContain("Cannot read Git base commit");
       expect(f.evidence().at(-1)).toMatchObject({
         status: "fail",
         meta: { failed_phase: "checkout preparation" },
       });
+      const failure = f.evidence().at(-1)!;
+      expect(failure.meta.log_path).toBeString();
+      const log = readFileSync(String(failure.meta.log_path), "utf8");
+      expect(log).toContain("checkout preparation");
+      expect(log).toContain("Cannot read Git base commit");
       expect(f.events()).toEqual([]);
       expect(f.evidence().filter((e) => e.status === "pass")).toEqual([]);
     } finally {
