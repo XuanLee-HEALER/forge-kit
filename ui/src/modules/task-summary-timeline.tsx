@@ -1,11 +1,11 @@
 import { FileText, ListTree } from "../icons";
-import { useState } from "react";
+import { useInteractionState } from "../interaction-state";
 import { BindingLine, Empty, Section, State, timestamp } from "../components";
 import type { ModuleProps } from "../registry/types";
 
 /** Render task milestones from the shared detail snapshot, with exact event navigation. */
 export function MilestoneTimeline({ task, openDig }: ModuleProps) {
-  const [filter, setFilter] = useState("");
+  const [filter, setFilter] = useInteractionState("workflow:milestone:filter", "");
   if (!task) return null;
   const { milestones } = task;
   const types = new Set<string>();

@@ -153,7 +153,8 @@ export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: Modu
   );
 }
 
-function SpecGate({ detail, openDig }: { detail: TaskDetail; openDig: ModuleProps["openDig"] }) {
+/** Show the confirmed specification and its recorded audit details. */
+export function SpecGate({ detail, openDig }: { detail: TaskDetail; openDig: ModuleProps["openDig"] }) {
   const { closure, spec, assumptions, tech_stack: techStack } = detail;
   if (!spec) return null;
   const lockedTests = Object.keys(spec.locked_test_files ?? {});

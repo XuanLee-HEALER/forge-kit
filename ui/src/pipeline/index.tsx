@@ -1,3 +1,7 @@
+import type { ReactNode } from "react";
+import type { TaskDetail } from "../contracts";
+import { SpecGate, MilestoneTimeline } from "../modules/task-summary";
+import { AdvancementHistory, ApprovalHistory } from "../modules/task-summary-history";
 import { ClosureNote, HistoryHint, TaskEvidenceHistory } from "../modules/evidence-history";
 import { taskHref } from "../client";
 import type { DigTarget } from "../registry/types";
@@ -24,11 +28,19 @@ export function Workflow({
   instanceId,
   taskId,
   openDig,
+  detail,
+  detailOpen,
+  setDetailOpen,
+  detailStatus,
 }: {
   data: WorkflowData;
   instanceId: string;
   taskId: string;
   openDig: (target: DigTarget) => void;
+  detail?: TaskDetail;
+  detailOpen: boolean;
+  setDetailOpen: (open: boolean) => void;
+  detailStatus?: ReactNode;
 }) {
   if (!validateWorkflow(data) || data.task.task_id !== taskId)
     return <p role="alert">工作流响应无法核验。请重新加载。</p>;
@@ -160,6 +172,8 @@ export function Workflow({
               key={node.id}
               onClick={() => {
                 const section = document.getElementById(`workflow-${node.id}`);
+                const gate = section?.querySelector<HTMLDetailsElement>(".pipeline-stage-evidence");
+                if (gate) gate.open = true;
                 section?.focus({ preventScroll: true });
                 section?.scrollIntoView({ block: "start" });
               }}
@@ -182,6 +196,36 @@ export function Workflow({
           </button>
         </nav>
       </header>
+      <details className="pipeline-stage-evidence" open={detailOpen}>
+        <summary
+          onClick={(event) => {
+            event.preventDefault();
+            setDetailOpen(!detailOpen);
+          }}
+        >
+          完整任务证据
+        </summary>
+        {detailOpen && (
+          <>
+            {detailStatus}
+            {detail?.task.task_id === taskId && (
+              <>
+                <SpecGate detail={detail} openDig={openDig} />
+                <AdvancementHistory detail={detail} />
+                <ApprovalHistory approvals={detail.approvals} />
+                <MilestoneTimeline
+                  task={detail}
+                  instanceId={instanceId}
+                  taskId={taskId}
+                  openDig={openDig}
+                  open
+                  revision={0}
+                />
+              </>
+            )}
+          </>
+        )}
+      </details>
       <div className="pipeline-sections">
         <SpecSection
           spec={data.spec}
