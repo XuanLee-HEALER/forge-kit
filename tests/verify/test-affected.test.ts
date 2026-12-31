@@ -692,3 +692,38 @@ test("A02 mapping changes select old and new domains and selector regressions", 
     expect(fallback.output).toContain(`no trusted baseline for ${mapping}`);
   });
 });
+
+for (const manifest of ["package.json", "kit.toml"]) {
+  for (const fault of ["missing", "malformed"] as const) {
+    test("S03 unsafe baseline comparison falls back with diagnostic: " + manifest + " " + fault, () => {
+      withSelector((fixture) => {
+        fixture.privateFile("src/example.ts", "export const example = 1;");
+        fixture.privateFile(first, "import '../src/example';");
+        fixture.privateFile(sentinel, "// unrelated");
+        fixture.privateFile("kit.toml", '[kit]\nversion = "1.0.0"\n');
+        const trusted = fixture.commit();
+        if (fault === "missing") rmSync(join(fixture.work, manifest));
+        else fixture.privateFile(manifest, "invalid SYNTHETIC_PRIVATE_MARKER = {");
+        const base = fixture.commit();
+        if (manifest === "package.json") fixture.manifest({ version: "1.0.1" });
+        else fixture.privateFile(manifest, '[kit]\nversion = "1.0.1"\n');
+        fixture.privateFile("src/example.ts", "export const example = 2;");
+        const head = fixture.commit();
+        fixture.env.AFFECTED_RUNNER_EXIT = "23";
+        const missingBase = fixture.runAffected(...changed(manifest, "src/example.ts"));
+        expect(missingBase.code).toBe(23);
+        expect(missingBase.calls).toEqual([[]]);
+        expect(missingBase.output).toContain("no trusted baseline for " + manifest);
+        const result = fixture.runAffected("--base", base, "--head", head);
+        expect(result.code).toBe(23);
+        expect(result.calls).toEqual([[]]);
+        expect(result.output).toContain(manifest);
+        expect(result.output).toContain("running test:all");
+        expect(result.output).toMatch(fault === "missing" ? /blob|Git.*(?:exit|failed)/i : /parse|invalid/i);
+        expect(result.output).not.toContain("SYNTHETIC_PRIVATE_MARKER");
+        delete fixture.env.AFFECTED_RUNNER_EXIT;
+        expectSelected(fixture.runAffected("--base", trusted, "--head", head), [first]);
+      });
+    });
+  }
+}
