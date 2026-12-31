@@ -156,15 +156,43 @@ test("R02 empty events, artifact folder and clean change range keep recovery nav
       const preview = "Recovered artifact heading";
       mkdirSync(join(alpha.path, ".workbench/specs", otherTask, "empty-folder"), { recursive: true });
       writeFixtureFile(join(alpha.path, ".workbench/runs", otherTask, file), "# " + preview + "\n");
-      // The ledger always has TASK_OPENED; control just the milestone projection for an empty result.
+      // Missing required arrays are HTTP-success protocol failures, scoped to the requested panel.
+      let missing: "approvals" | "milestones" | null = "approvals";
       await page.route(origin + detailApi + otherTask, async (route) => {
         const response = await route.fetch();
         const detail: TaskDetail = await response.json();
-        await route.fulfill({ response, json: { ...detail, milestones: [] } satisfies TaskDetail });
+        expect(response.ok()).toBe(true);
+        expect(detail.task.task_id).toBe(otherTask);
+        if (missing) {
+          const malformed = { ...detail } as Partial<TaskDetail>;
+          delete malformed[missing];
+          await route.fulfill({ response, json: malformed });
+        } else {
+          // The ledger always has TASK_OPENED; control just the milestone projection for an empty result.
+          await route.fulfill({ response, json: { ...detail, milestones: [] } satisfies TaskDetail });
+        }
       });
       await page.goto(origin + taskHref("alpha", otherTask));
-      await page.getByText("完整任务证据", exact).click();
-      await shown(page.getByText("没有符合条件的里程碑。", exact));
+      const workflow = page.getByRole("tabpanel", { name: "门禁与进展", ...exact });
+      const toggle = workflow.getByText("完整任务证据", exact);
+      const evidence = toggle.locator("..");
+      const retry = evidence.getByRole("button", { name: "重试", ...exact });
+      await toggle.click();
+      for (const next of ["milestones", null] as const) {
+        await shown(evidence.getByRole("alert"));
+        await shown(retry);
+        await shown(workflow.getByRole("heading", { name: "Spec & Freeze", ...exact }));
+        await shown(workflow.getByRole("heading", { name: "Ship & Gaps", ...exact }));
+        expect(traffic.errors).toEqual([]);
+        missing = next;
+        const response = page.waitForResponse(
+          (response) => new URL(response.url()).pathname === detailApi + otherTask,
+        );
+        await retry.click();
+        expect((await response).status()).toBe(200);
+      }
+      await shown(evidence.getByText("没有符合条件的里程碑。", exact));
+      expect(await evidence.getByRole("alert").count()).toBe(0);
       await page.getByRole("button", { name: "账本事件 ↗", ...exact }).click();
       const emptyEvents = page.waitForResponse((response) => {
         const url = new URL(response.url());
