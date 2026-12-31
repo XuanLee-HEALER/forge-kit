@@ -111,8 +111,8 @@ export function startPhase(ledger: TaskReadAccess, taskId: string, options: Star
     return projectPhase(ledger, taskId)!;
   });
 }
-function frozenState(ledger: TaskReadAccess, taskId: string) {
-  const spec = getSpecState(ledger, taskId);
+function frozenState(ledger: TaskReadAccess, taskId: string, freshDocuments = false) {
+  const spec = getSpecState(ledger, taskId, { freshDocuments });
   if (spec.state !== "FROZEN" || spec.freeze_seq === null || spec.drift_detected)
     throw new Error("Phase checkpoint requires a FROZEN specification without drift");
   return { ...spec, freeze_seq: spec.freeze_seq };
@@ -181,7 +181,7 @@ export function checkpointPhase(ledger: TaskReadAccess, taskId: string, options:
       const rechecked = collectCheckpointTargets(ledger, taskId, current, selected, spec.freeze_seq);
       if (
         canonicalJson(targets) !== canonicalJson(rechecked) ||
-        canonicalJson(spec) !== canonicalJson(frozenState(ledger, taskId)) ||
+        canonicalJson(spec) !== canonicalJson(frozenState(ledger, taskId, true)) ||
         policy !== canonicalJson(installedInstance(ledger.workbenchRoot)?.review?.value ?? null)
       )
         throw new Error("Phase checkpoint inputs changed during validation");
