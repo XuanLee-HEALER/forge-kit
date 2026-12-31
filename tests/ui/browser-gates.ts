@@ -195,7 +195,9 @@ async function checkWorkflow(page: Page, data: WorkflowData, detail: TaskDetail)
     const summary = details.locator(":scope > summary");
     await visible(summary.locator(`[data-state="${stage.state}"]`));
     await visible(summary.getByText(stage.missing.length + " 项缺口", { exact: false }));
-    await summary.click();
+    const initiallyOpen = stage.state === "fail" || stage.state === "insufficient";
+    expect(await details.evaluate((element: HTMLDetailsElement) => element.open)).toBe(initiallyOpen);
+    if (!initiallyOpen) await summary.click();
     for (const missing of stage.missing) await visible(details.getByText(missing, named).first());
     expect(await details.locator(".pipeline-round").count()).toBe(stage.attachments.length);
     for (const attachment of stage.attachments) {
@@ -253,6 +255,23 @@ async function checkWorkflow(page: Page, data: WorkflowData, detail: TaskDetail)
     expect(await current.evaluate((node) => node === document.activeElement)).toBe(true);
     await visible(current);
   }
+  // A frozen task with an unavailable attachment cannot certify an empty drift list.
+  expect(detail.task.status).toBe("OPEN");
+  expect(detail.spec!.drift_detected).toBe(false);
+  expect(detail.spec!.drifted_files).toEqual([]);
+  expect(detail.spec!.drifted_locked_tests).toEqual([]);
+  expect(detail.stages.find(({ id }) => id === "spec")?.state).toBe("insufficient");
+  expect(data.stages?.find(({ id }) => id === "spec")?.state).toBe("insufficient");
+  const specDrift = section(page, titles[0])
+    .locator(".pipeline-fact")
+    .filter({ has: page.getByText("漂移", named) });
+  await visible(specDrift.getByText("未核验", named));
+  const full = page.getByText("完整任务证据", named);
+  await full.click();
+  const fullDrift = page.locator(".spec-meta > span").filter({ hasText: /^漂移/ });
+  await visible(fullDrift.getByText("未核验", named));
+  expect(await fullDrift.getByText("未发现", named).count()).toBe(0);
+  await full.click();
   for (const tab of ["会话", "变更", "文件与事件", "成本"]) {
     await page.getByRole("tab", { name: tab, ...named }).click();
     await visible(page.getByRole("tabpanel", { name: tab, ...named }));
@@ -366,8 +385,9 @@ export async function checkGateInitialStates(page: Page, origin: string, taskId:
     );
     const summary = evidence.locator("summary");
     await visible(summary.locator(`[data-state="${state}"]`));
-    expect(await evidence.getAttribute("open")).toBeNull();
-    await summary.click();
+    const initiallyOpen = state === "fail" || state === "insufficient";
+    expect(await evidence.evaluate((element: HTMLDetailsElement) => element.open)).toBe(initiallyOpen);
+    if (!initiallyOpen) await summary.click();
     expect(await evidence.getAttribute("open")).not.toBeNull();
     if (state !== "pass") await visible(evidence.getByText(state + " gate fixture", named));
     await summary.click();
