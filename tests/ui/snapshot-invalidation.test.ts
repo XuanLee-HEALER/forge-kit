@@ -202,3 +202,59 @@ test("B04 task retry restores media after a transient instance failure with the 
   expect(client.bindingState).toEqual({ version: recoveredVersion + 1, valid: false });
   expect(client.get(metadata)).toMatchObject({ state: "failed", invalidated: true });
 });
+
+for (const endpoint of ["overview", "workspace"]) {
+  test(`T08 ${endpoint} identity mismatch withdraws the entire instance snapshot`, async () => {
+    const binding = "fixture-binding";
+    const root = "/fixture";
+    startClient({
+      instanceId: "fixture",
+      root,
+      binding,
+      refreshRegistry() {},
+    });
+    const path = `${instance}/${endpoint}`;
+    const workflow = `${task}/workflow`;
+    await prime(path, { instance: { id: "fixture", root } }, binding);
+    await prime(workflow, { task: { task_id: "alpha" } }, binding);
+    client.subscribe(path, () => {});
+    client.subscribe(workflow, () => {});
+    responses.set(path, () =>
+      Response.json(
+        { instance: { id: "fixture", root: "/another-fixture" } },
+        { headers: { "X-Forge-Binding": binding } },
+      ),
+    );
+    await client.read(path, 1);
+    expect(client.get(path)).toMatchObject({ state: "failed", invalidated: true });
+    expect(client.get(workflow)).toMatchObject({ state: "failed", invalidated: true });
+    expect(client.bindingState.valid).toBe(false);
+  });
+}
+
+test("T08 a workflow identity mismatch withdraws its dependent evidence without disturbing another task", async () => {
+  const binding = "fixture-binding";
+  startClient({ instanceId: "fixture", root: "/fixture", binding, refreshRegistry() {} });
+  const workflow = `${task}/workflow`;
+  const evidence = `${task}/artifact?scope=spec&path=ssot.md`;
+  const independent = `${instance}/tasks/beta/workflow`;
+  await prime(workflow, { task: { task_id: "alpha" } }, binding);
+  await prime(evidence, "old evidence", binding);
+  await prime(independent, { task: { task_id: "beta" } }, binding);
+  client.subscribe(workflow, () => {});
+  client.subscribe(evidence, () => {});
+  const late = Promise.withResolvers<Response>();
+  responses.set(evidence, () => late.promise);
+  const request = client.read(evidence, 1);
+  responses.set(workflow, () =>
+    Response.json({ task: { task_id: "beta" } }, { headers: { "X-Forge-Binding": binding } }),
+  );
+  await client.read(workflow, 1);
+  expect(client.get(workflow)).toMatchObject({ state: "failed", invalidated: true });
+  expect(client.get(evidence)).toMatchObject({ state: "failed", invalidated: true });
+  late.resolve(Response.json("late evidence", { headers: { "X-Forge-Binding": binding } }));
+  await request;
+  expect(client.get(evidence)).toMatchObject({ state: "failed", invalidated: true });
+  expect(client.get(independent)).toMatchObject({ state: "ready", value: { task: { task_id: "beta" } } });
+  expect(client.bindingState.valid).toBe(true);
+});
