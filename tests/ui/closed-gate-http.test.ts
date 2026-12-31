@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
+import { renameSync, symlinkSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { parseDocument } from "yaml";
+import { appendEventInTx, withImmediateTx } from "../../src/ledger/base/transactions";
+import { bindingRoles } from "../../src/ledger/spec/review-floors";
+import { historicalReviewBindings } from "../../src/ledger/spec/spec-state";
 import { resolveInstance } from "../../src/workbench/instance";
 import { verificationPolicy } from "../../src/workflow/workflow-config";
 import type { Overview, TaskDetail } from "../../ui/src/contracts";
@@ -63,6 +67,115 @@ function openLocal(w: Fixture, task: string, mount = w.app) {
   openTask(w.ledger, task);
   w.attach(task, mount);
 }
+
+test.each([false, true])(
+  "legacy attachment aliases support repository amendments and checkout-free archive reads (recorded worktree: %s)",
+  async (recordedWorktree) => {
+    const f = httpFixture();
+    try {
+      const w = projectionFixture(f);
+      const api = w.clone();
+      const task = "legacy-attachment";
+      const { ledger, app } = w;
+      const root = w.workspace.path;
+      const alias = "app-link";
+      symlinkSync(app.dir, join(root, alias));
+      openTask(ledger, task);
+      // The old writer persisted the input alias, with a checkout only when supplied or registered.
+      const worktree = recordedWorktree ? app.dir : null;
+      const attachedAt = new Date().toISOString();
+      const attachment = withImmediateTx(ledger.db, () => {
+        ledger.db
+          .query(
+            "INSERT INTO task_repos(repo,branch,worktree,task_id,base_sha,head_sha,attached_at) VALUES(?,?,?,?,?,?,?)",
+          )
+          .run(alias, app.branch, worktree, task, app.base, app.head, attachedAt);
+        return appendEventInTx(ledger.db, {
+          task_id: task,
+          event_type: "REPO_ATTACHED",
+          actor: "agent",
+          repo: alias,
+          branch: app.branch,
+          sha: app.head,
+          ts: attachedAt,
+          payload: { worktree, base_sha: app.base, head_sha: app.head },
+        });
+      });
+      w.attach(task, api);
+      const first = w.freeze(task);
+      expect(
+        ledger
+          .getTaskRepos(task)
+          .map(({ repo }) => repo)
+          .sort(),
+      ).toEqual(["api", "app"]);
+      w.cli("amend", task, "--scope", "tech_spec", "--repo", alias, "--reason", "Fixture design revision");
+      const amendment = ledger.getTaskEvents(task).at(-1)!;
+      expect(JSON.parse(amendment.payload_json)).toMatchObject({
+        repos: ["app"],
+        review_repo_aliases: [{ attach_seq: attachment.seq, repo: "app" }],
+      });
+      w.cli("amend", task, "--scope", "tech_spec", "--repo", "app", "--reason", "Additional design revision");
+      const repeated = JSON.parse(ledger.getTaskEvents(task).at(-1)!.payload_json);
+      expect(repeated.repos).toEqual(["app"]);
+      expect(repeated).not.toHaveProperty("review_repo_aliases");
+      const revised = w.freeze(task);
+      expect(revised).toBeGreaterThan(first);
+      const appFloors = { business: first, quality: revised, comments: first, simplify: revised };
+      const apiFloors = { business: first, quality: first, comments: first, simplify: first };
+      expect(ledger.getSpecState(task).review_floor_seq).toEqual(appFloors);
+      const binding = historicalReviewBindings(ledger, task).get(revised)!;
+      expect(bindingRoles(binding, "app")).toEqual(appFloors);
+      expect(bindingRoles(binding, "api")).toEqual(apiFloors);
+      w.evidence(task, revised, app);
+      w.evidence(task, revised, api);
+      w.cli("close", task, "--no-archive");
+      expect(ledger.getTask(task)?.status).toBe("CLOSED");
+      f.registry();
+      const firstServer = f.start();
+      const originalProbe = closedReadProbe(root, ["app", alias, "api"]);
+      let before: ClosedDetail;
+      try {
+        before = await f.json<ClosedDetail>(firstServer, detailPath(task));
+        originalProbe.assertClosed("cold archive detail with original alias");
+      } finally {
+        originalProbe.restore();
+      }
+      expect(before.closure.status).toBe("available");
+      expect(before.attachment_evidence.map(({ repo }) => repo).sort()).toEqual(["api", "app"]);
+      for (const { repo, evidence_summary } of before.attachment_evidence) {
+        expect(evidence_summary.review).toMatchObject({
+          state: "passed",
+          pass_count: 1,
+          latest_pass: { repo, freeze_seq: revised, role: "quality" },
+        });
+        expect(evidence_summary.verify).toMatchObject({
+          state: "passed",
+          pass_count: 1,
+          latest_pass: { repo, freeze_seq: revised },
+        });
+      }
+      await firstServer.stop(true);
+      unlinkSync(join(root, alias));
+      renameSync(app.dir, join(root, "retired-app"));
+      const server = f.start();
+      const probe = closedReadProbe(root, ["app", alias, "api", "retired-app"]);
+      try {
+        for (const temperature of ["cold", "cached"]) {
+          expect(await f.json<ClosedDetail>(server, detailPath(task))).toEqual(before);
+          probe.assertClosed(temperature + " legacy archive detail");
+          probe.reset();
+        }
+      } finally {
+        probe.restore();
+        await server.stop(true);
+      }
+    } finally {
+      await f.close();
+    }
+  },
+  timeout,
+);
 
 test(
   "T05 cold and cached HTTP archive projections need no current checkout, lock, or policy",
