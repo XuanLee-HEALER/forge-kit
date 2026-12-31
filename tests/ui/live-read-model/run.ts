@@ -24,16 +24,21 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { sandbox } from "../../helpers/sandbox";
-import { compatStage } from "./compat-stage";
-import { Checks, fixture, type Lease, json, read } from "./harness";
-import { perfStage } from "./perf-stage";
-import { readmodelStage } from "./readmodel-stage";
-import { registryStage } from "./registry-stage";
+import type { Lease } from "./harness";
+import { recoverStage } from "./recovery";
+const json = (path: string, value: unknown) => {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(value));
+};
+const read = <T>(path: string): T => JSON.parse(readFileSync(path, "utf8"));
 
 const [stage, leaseFile, reports] = process.argv.slice(2);
 const repo = resolve(import.meta.dir, "../../..");
 const command = "bun tests/ui/live-read-model/run.ts " + stage + " <lease> <reports>";
-const output = (data: unknown) => json(join(reports, stage + ".json"), data);
+const output = (data: unknown) => {
+  json(join(reports, stage + "-" + randomUUID() + ".json"), data);
+  json(join(reports, stage + ".json"), data);
+};
 const checksum = (path: string) => new Bun.CryptoHasher("sha256").update(readFileSync(path)).digest("hex");
 const git = (...args: string[]) => Bun.spawnSync(["git", "-C", repo, ...args]);
 
@@ -49,6 +54,32 @@ function load(): Lease {
   return lease;
 }
 
+const artifactNames = [
+  "dist/ui-server.js",
+  "dist/ui/index.html",
+  "dist/ui/app.js",
+  "dist/ui/app.css",
+  "release/dist/cli.js",
+];
+function candidate(sha: string) {
+  const head = git("rev-parse", "HEAD");
+  const status = git("status", "--porcelain", "--untracked-files=normal");
+  if (
+    head.exitCode ||
+    status.exitCode ||
+    head.stdout.toString().trim() !== sha ||
+    status.stdout.toString().trim()
+  )
+    throw new Error("candidate drift");
+}
+function verifyArtifacts(lease: Lease) {
+  candidate(lease.sha);
+  if (
+    !lease.artifacts ||
+    artifactNames.some((name) => checksum(join(lease.root, name)) !== lease.artifacts?.[name])
+  )
+    throw new Error("artifact drift");
+}
 async function setup() {
   if (existsSync(leaseFile)) throw new Error("lease already exists");
   const head = git("rev-parse", "HEAD");
@@ -85,11 +116,16 @@ async function setup() {
   for (const entry of ["cli.js", "ui-server.js"])
     cpSync(join(repo, "dist", entry), join(release, "dist", entry));
   lease.env.FORGE_KIT_ROOT = release;
+  candidate(sha);
+  lease.artifacts = Object.fromEntries(artifactNames.map((name) => [name, checksum(join(lease.root, name))]));
   writeFileSync(leaseFile, JSON.stringify(lease), { mode: 0o600 });
+  const probe = await (await import("./probe")).candidateProbe(lease);
+  verifyArtifacts(lease);
   output({
     command,
     sha,
     codes,
+    probe,
     status: "pass",
     bun: Bun.version,
     platform: process.platform,
@@ -103,66 +139,132 @@ async function setup() {
 async function main() {
   if (!stage || !leaseFile || !reports)
     throw new Error("stage, private lease filename, and report directory required");
-  if (stage === "setup") return setup();
+  if (stage === "setup") {
+    try {
+      return await setup();
+    } catch (error) {
+      if (!existsSync(join(reports, "setup.json")))
+        output({
+          command,
+          status: "exception",
+          exitCode: 3,
+          unexecuted: ["candidate setup or probe", "all live stages"],
+        });
+      throw error;
+    }
+  }
   if (stage === "teardown" && !existsSync(leaseFile)) {
     output({ command, status: "pass", alreadyRemoved: true });
     return;
   }
   const lease = load();
   if (stage === "teardown") {
-    // Normal stage finalizers own the process group and check port release.
-    // Never signal a PID read from a stale lease; fail closed if a group exit
-    // receipt is missing, keeping the private lease available for diagnosis.
     for (const dir of readdirSync(lease.root)) {
-      if (!dir.startsWith("stage-")) continue;
-      const processFile = join(lease.root, dir, "process.json");
-      if (existsSync(processFile) && !existsSync(join(lease.root, dir, "process-exit.json")))
-        throw new Error("unconfirmed fixture process exit");
+      if (dir.startsWith("stage-")) await recoverStage(lease.root, join(lease.root, dir));
     }
     rmSync(lease.root, { recursive: true });
     rmSync(leaseFile);
     output({ command, sha: lease.sha, status: "pass", removed: true });
     return;
   }
-  const f = fixture(lease, stage);
-  const checks: Checks = new Checks();
-  const start = performance.now();
-  try {
-    switch (stage) {
-      case "stage-registry":
-        await registryStage(lease, f, checks);
-        break;
-      case "stage-readmodel":
-        await readmodelStage(f, checks);
-        break;
-      case "stage-compat":
-        await compatStage(f, checks);
-        break;
-      case "stage-perf":
-        await perfStage(f, checks);
-        break;
-      default:
-        throw new Error("unknown stage");
-    }
-  } catch {
-    if (!checks.failed.length) checks.failed.push("stage interrupted or bounded assertion failed");
-  } finally {
-    try {
-      await f.stop();
-    } catch {
-      checks.failed.push("service or process-group cleanup failed");
-    }
+  const supplements: Record<string, string[]> = {
+    "stage-registry": [
+      "tests/ui/registry-invariants-roots.test.ts",
+      "tests/ui/registry-invariants-races.test.ts",
+      "tests/ui/read-model-registry.test.ts",
+    ],
+    "stage-readmodel": [
+      "tests/ui/read-model-http.test.ts",
+      "tests/ui/read-model-refresh.test.ts",
+      "tests/ui/read-model-wal.test.ts",
+      "tests/ui/verification-diagnostics.test.ts",
+    ],
+    "stage-compat": [
+      "tests/ui/read-model-sse.test.ts",
+      "tests/ui/read-model-audit-boundary.test.ts",
+      "tests/ui/http-boundaries.test.ts",
+      "tests/ui/artifact-media.test.ts",
+      "tests/ui/session-http.test.ts",
+      "tests/ui/cost-http.test.ts",
+      "tests/ui/changes.test.ts",
+      "tests/ui/history-http.test.ts",
+    ],
+    "stage-perf": ["tests/ui/read-model-refresh.test.ts"],
+  };
+  const stages = Object.keys(supplements);
+  if (!stages.includes(stage)) throw new Error("unknown stage");
+  if ((lease.consecutiveExceptions ?? 0) >= 3) {
     output({
       command,
       sha: lease.sha,
-      artifact: checksum(join(lease.root, "dist/ui-server.js")),
-      status: checks.failed.length ? "failed" : checks.incomplete.length ? "incomplete" : "pass",
-      exitCode: checks.failed.length ? 1 : checks.incomplete.length ? 2 : 0,
+      status: "stopped",
+      exitCode: 3,
+      unexecuted: [stage],
+      reason: "three consecutive scaffold exceptions",
+    });
+    process.exitCode = 3;
+    return;
+  }
+  const { Checks, fixture, AssertionFailure } = await import("./harness");
+  const checks = new Checks();
+  const start = performance.now();
+  let f: ReturnType<typeof fixture> | undefined;
+  let completed = false;
+  try {
+    verifyArtifacts(lease);
+    f = fixture(lease, stage);
+    switch (stage) {
+      case "stage-registry":
+        await (await import("./registry-stage")).registryStage(lease, f, checks);
+        break;
+      case "stage-readmodel":
+        await (await import("./readmodel-stage")).readmodelStage(f, checks);
+        break;
+      case "stage-compat":
+        await (await import("./compat-stage")).compatStage(f, checks);
+        break;
+      case "stage-perf":
+        await (await import("./perf-stage")).perfStage(f, checks);
+        break;
+    }
+    completed = true;
+  } catch (error) {
+    if (!(error instanceof AssertionFailure)) checks.exceptions.push("stage execution or candidate drift");
+  } finally {
+    try {
+      await f?.stop();
+    } catch {
+      checks.exceptions.push("service or process-group cleanup");
+    }
+    try {
+      verifyArtifacts(lease);
+    } catch {
+      checks.exceptions.push("candidate or artifact drift");
+    }
+    const exitCode = checks.exceptions.length
+      ? 3
+      : checks.failed.length
+        ? 1
+        : checks.incomplete.length
+          ? 2
+          : 0;
+    lease.consecutiveExceptions = checks.exceptions.length ? (lease.consecutiveExceptions ?? 0) + 1 : 0;
+    writeFileSync(leaseFile, JSON.stringify(lease), { mode: 0o600 });
+    output({
+      command,
+      sha: lease.sha,
+      artifact: lease.artifacts?.["dist/ui-server.js"],
+      status:
+        exitCode === 3 ? "exception" : exitCode === 1 ? "failed" : exitCode === 2 ? "incomplete" : "pass",
+      exitCode,
       durationMs: performance.now() - start,
+      unexecuted: completed ? [] : ["remaining assertions in " + stage],
+      assertionCount: checks.passed.length + checks.failed.length,
+      independentEvidencePaths: supplements[stage],
       ...checks,
     });
+    process.exitCode = exitCode;
   }
-  process.exitCode = checks.failed.length ? 1 : checks.incomplete.length ? 2 : 0;
 }
 await main().catch(() => {
   console.error("Live acceptance command failed. Check the stage receipt and retained private lease.");

@@ -1,5 +1,5 @@
-import { rmSync } from "node:fs";
-import { join } from "node:path";
+import { rmSync, watch } from "node:fs";
+import { dirname, join } from "node:path";
 import { LedgerProbe } from "../../../src/ui/projections/ledger-probe";
 import { anchorVersion, fixedAnchors } from "../../../src/ui/read-model/anchors";
 import {
@@ -67,6 +67,12 @@ export async function perfStage(f: Fixture, c: Checks) {
   const signals = f.workspace("signals");
   await f.start();
   const stream = await subscribe(f, "?instance=signals");
+  const refresh = await subscribe(f, "?instance=alpha");
+  const sourceEvents: number[] = [];
+  const observer = watch(dirname(signals.dbPath), (_event, filename) => {
+    if (filename === "ledger.sqlite" || filename === "ledger.sqlite-wal")
+      sourceEvents.push(Number(process.hrtime.bigint()) / 1e6);
+  });
   try {
     for (const path of paths) {
       const cold = await f.exchange(path);
@@ -98,17 +104,35 @@ export async function perfStage(f: Fixture, c: Checks) {
     const window = async (name: string) => {
       const heart = heartbeat();
       const health: number[] = [];
-      const events: { id: string; ms: number; commitObserved: number; received: number }[] = [];
+      const events: {
+        id: string;
+        ms: number;
+        commitObserved: number;
+        received: number;
+        wireAt: number;
+        nominalDebounceRelease: number | null;
+        sourceObserved: number[];
+        phase: string;
+      }[] = [];
       for (let i = 0; i < 6; i++) {
+        // Each write follows the same quiescent debounce phase: previous
+        // delivery observed, then at least one full nominal debounce window.
+        await Bun.sleep(210);
         health.push((await f.exchange("/api/health")).ms);
+        const sourceIndex = sourceEvents.length;
         const index = stream.frames.length;
         const writer = f.writer(signals.path, name + "-" + i);
         const commitObserved = Number(writer.stdout.trim());
         c.assert("independent writer " + name, writer.code === 0 && Number.isFinite(commitObserved));
         const milestone = await stream.next("ledger.milestone", index);
         if (!milestone) throw new Error("missing milestone");
+        const observed = sourceEvents.slice(sourceIndex);
         events.push({
           id: milestone.id,
+          wireAt: milestone.wireAt,
+          sourceObserved: observed,
+          nominalDebounceRelease: observed.length ? observed.at(-1)! + 200 : null,
+          phase: "quiescent",
           ms: milestone.at - commitObserved,
           commitObserved,
           received: milestone.at,
@@ -123,6 +147,7 @@ export async function perfStage(f: Fixture, c: Checks) {
       };
     };
     const baseline = await window("baseline");
+    c.observations.baseline = baseline;
     await ready(f, paths[4]);
     file(f.gate, "");
     c.assert("slow writer", f.writer(alpha.path, "slow-start").code === 0);
@@ -132,10 +157,24 @@ export async function perfStage(f: Fixture, c: Checks) {
     );
     await until(async () => armed(f), Boolean);
     const slow = await window("slow");
+    c.observations.slow = slow;
     c.assert("window remains stale and refreshing", freshness(await f.exchange(paths[4]))?.refreshing);
+    const notificationIndex = refresh.frames.length;
     rmSync(f.gate);
     file(f.released, "");
-    await ready(f, paths[4]);
+    const notification = await until(
+      async () =>
+        refresh.frames
+          .slice(notificationIndex)
+          .find(
+            (frame) =>
+              ["readmodel.updated", "snapshot.required"].includes(frame.event) &&
+              frame.resource === "workflow",
+          ),
+      Boolean,
+    );
+    const converged = await ready(f, paths[4]);
+    c.observations.completion = { frame: notification, freshness: freshness(converged) };
     const healthDelta = slow.health.map((ms, i) => ms - baseline.health[i]);
     const eventDelta = slow.events.map((value, i) => value.ms - baseline.events[i].ms);
     c.observations.paired = {
@@ -144,13 +183,24 @@ export async function perfStage(f: Fixture, c: Checks) {
       healthDelta: distribution(healthDelta, 20),
       eventDelta: distribution(eventDelta, 20),
     };
+    const heartbeatGaps = [baseline.heartbeatIntervals, slow.heartbeatIntervals];
+    c.observations.heartbeat = {
+      nominalMs: 1000,
+      baselineOffset: heartbeatGaps[0].map((ms) => ms - 1000),
+      slowOffset: heartbeatGaps[1].map((ms) => ms - 1000),
+      added: heartbeatGaps[1].slice(0, 3).map((ms, i) => ms - heartbeatGaps[0][i]),
+    };
+    if (heartbeatGaps.some((gaps) => gaps.length < 3 || gaps.some((ms) => ms >= 1500)))
+      c.failed.push("heartbeat missing or delayed");
     if (healthDelta.some((ms) => ms >= 20)) c.failed.push("health additional RTT <20ms");
     if (eventDelta.some((ms) => ms >= 20)) c.failed.push("SSE additional observed RTT <20ms");
     c.incomplete.push(
-      "SSE server debounce-release timestamps need additional instrumentation; compare heartbeat intervals in report",
+      "SSE watcher timestamps are independent observer estimates; exact server-side debounce-release timestamp requires independent instrumentation",
     );
   } finally {
     file(f.released, "");
+    observer.close();
+    await refresh.close();
     await stream.close();
     await f.stop();
   }

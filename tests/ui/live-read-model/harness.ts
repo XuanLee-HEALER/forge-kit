@@ -12,6 +12,8 @@ export type Lease = {
   token: string;
   sha: string;
   env: Record<string, string>;
+  artifacts?: Record<string, string>;
+  consecutiveExceptions?: number;
 };
 export type Json = Record<string, unknown>;
 export type Freshness = { stale: boolean; refreshing: boolean; refreshed_at: string | null };
@@ -37,23 +39,25 @@ export function json(path: string, value: unknown) {
 export function read<T>(path: string): T {
   return JSON.parse(readFileSync(path, "utf8"));
 }
+export class AssertionFailure extends Error {}
 export class Checks {
   passed: string[] = [];
   failed: string[] = [];
+  exceptions: string[] = [];
   observations: Record<string, unknown> = {};
   incomplete: string[] = [];
   assert(label: string, condition: unknown): asserts condition {
     if (!condition) {
       this.failed.push(label);
-      throw new Error(label);
+      throw new AssertionFailure(label);
     }
     this.passed.push(label);
   }
   async case(label: string, operation: () => Promise<void>) {
     try {
       await operation();
-    } catch {
-      if (!this.failed.includes(label)) this.failed.push(label);
+    } catch (error) {
+      if (!(error instanceof AssertionFailure)) this.exceptions.push(label);
     }
   }
 }
@@ -218,7 +222,14 @@ exec "${developerGit || "/usr/bin/git"}" "$@"
       cwd: lease.root,
       env,
     });
-    json(join(root, "process.json"), { pid: service.child.pid, port });
+    const start = Bun.spawnSync(["/bin/ps", "-o", "lstart=", "-p", String(service.child.pid)]);
+    if (start.exitCode !== 0 || !start.stdout.toString().trim())
+      throw new Error("service identity unavailable");
+    json(join(root, "process.json"), {
+      pid: service.child.pid,
+      port,
+      started: start.stdout.toString().trim(),
+    });
     await until(
       async () => {
         try {
@@ -273,10 +284,10 @@ exec "${developerGit || "/usr/bin/git"}" "$@"
     file(released, "");
     if (service) {
       const [code] = await service.stop();
-      json(join(root, "process-exit.json"), { code });
       service = undefined;
       const socket = Bun.serve({ hostname: "127.0.0.1", port, fetch: () => new Response() });
       socket.stop(true);
+      json(join(root, "process-exit.json"), { code, portReleased: true });
     }
   }
   return {
@@ -323,7 +334,14 @@ export async function ready(f: Fixture, path: string) {
 export function armed(f: Fixture) {
   return existsSync(f.entered);
 }
-export type Frame = { event: string; id: string; at: number; comment: string };
+export type Frame = {
+  event: string;
+  id: string;
+  at: number;
+  wireAt: number;
+  comment: string;
+  resource?: string;
+};
 export async function subscribe(f: Fixture, query = "", lastId?: string) {
   const controller = new AbortController();
   const response = await fetch(f.origin + "/api/events" + query, {
@@ -344,6 +362,7 @@ export async function subscribe(f: Fixture, query = "", lastId?: string) {
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
+        const wireAt = Number(process.hrtime.bigint()) / 1e6;
         pending += decoder.decode(value, { stream: true });
         const parts = pending.split("\n\n");
         pending = parts.pop()!;
@@ -354,7 +373,9 @@ export async function subscribe(f: Fixture, query = "", lastId?: string) {
           frames.push({
             event: field("event: "),
             id: field("id: "),
+            wireAt,
             at: Number(process.hrtime.bigint()) / 1e6,
+            resource: field("data: ") ? JSON.parse(field("data: ")).resource : undefined,
             comment: field(": "),
           });
         }
