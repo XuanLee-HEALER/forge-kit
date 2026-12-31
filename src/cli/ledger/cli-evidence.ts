@@ -150,7 +150,8 @@ export const evidenceCommands = {
     const options = sessionId === undefined ? review : { ...review, "session-id": sessionId };
     const result = recordReview(ledger, task, options);
     console.log(JSON.stringify(result, null, 2));
-    if (result.circuit_breaker?.triggered || values.status === "blocked") notifyRex("blocked", "permission");
+    if (result.circuit_breaker?.triggered === true) notifyRex("blocked", "permission");
+    else if (values.status === "pass") notifyRex("working");
   },
 
   record(

@@ -28,7 +28,8 @@ export function registerRexCommands(program: Command) {
     .option("--json", "Print JSON")
     .addHelpText(
       "after",
-      "\nFORGE_REX_ASK=off, 0 or false disables question capability probes; environment and installation facts are still reported.",
+      "\nFORGE_REX_ASK=off, 0 or false disables question capability probes; environment and installation facts are still reported.\n" +
+        "Codex 0.180+ may ignore pane-specific variables when using a shared app-server-daemon. For one pane, use FORGE_REX_ASK=off codex --no-daemon.",
     )
     .action(async ({ json }: { json?: boolean }) => {
       const { rexStatus } = await import("./status");
@@ -72,7 +73,9 @@ Read stdout for partial answers even on exit 1; invalid input may exit 1 without
 Diagnostics go to stderr. Detail is a string or null. Only answered means all questions are complete.
 FORGE_REX_ASK=off, 0 or false disables native questions (case-insensitive, ignoring surrounding whitespace).
 Valid requests then return no_client with detail=disabled (exit 1). Ask in chat or use the native question tool.
-Unset FORGE_REX_ASK to restore normal question routing.`,
+Unset FORGE_REX_ASK to restore normal question routing.
+Codex 0.180+ may ignore pane-specific variables when using a shared app-server-daemon.
+For one pane, use FORGE_REX_ASK=off codex --no-daemon.`,
     )
     .action(async (options: AskOptions) => {
       const { runAsk } = await import("./ask");
