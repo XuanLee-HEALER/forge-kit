@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
@@ -8,7 +9,8 @@ const read = (path: string) => readFileSync(join(kit, path), "utf8");
 
 test("G01/G02 project governance covers release history, contribution, security, and GitHub templates", () => {
   const changelog = read("CHANGELOG.md");
-  expect(changelog.match(/^## .+$/m)?.[0]).toBe("## [0.13.31]");
+  expect(changelog.match(/^## .+$/m)?.[0]).toBe("## [0.13.32]");
+  expect(changelog.match(/^## \[0\.13\.32\]$/gm)).toHaveLength(1);
   expect(changelog.match(/^## \[0\.13\.31\]$/gm)).toHaveLength(1);
   for (let patch = 0; patch <= 13; patch++) {
     expect(changelog).toMatch(new RegExp(`^## v0\\.13\\.${patch}(?:\\s|$)`, "m"));
@@ -82,11 +84,11 @@ test("B01 Book navigation includes installation, quick start, and current develo
   ])
     expect(summary).toContain(chapter);
   const introduction = read("docs/src/README.md");
-  for (const item of ["v0.13.31", "macOS", "Darwin", "Codex"]) expect(introduction).toContain(item);
-  expect(introduction).toMatch(/源码基线为.*v0\.13\.31/);
+  for (const item of ["v0.13.32", "macOS", "Darwin", "Codex"]) expect(introduction).toContain(item);
+  expect(introduction).toMatch(/源码基线为.*v0\.13\.32/);
   expect(introduction).not.toContain("v0.11.6");
   const installation = read("docs/src/00-start/installation.md");
-  expect(installation).toMatch(/v0\.13\.31 源码基线.*已发布的 v0\.13\.28/);
+  expect(installation).toMatch(/v0\.13\.32 源码基线.*已发布的 v0\.13\.28/);
   expect(installation).toContain("--version v0.13.28");
   expect(installation).toContain("forge-kit-v0.13.28-darwin.tar.gz");
   expect(installation).toContain('env -u FORGE_KIT_ROOT "$installed_forge" sync "$workspace"');
@@ -215,4 +217,33 @@ test("T08 Book describes independent external PR triage and its installed playbo
     expect(summary).toContain(`(${chapter})`);
     expect(existsSync(join(kit, "docs/src", chapter))).toBe(true);
   }
+});
+
+test("T11 release version, protected files and public documentation agree with the frozen scope", () => {
+  expect(JSON.parse(read("package.json")).version).toBe("0.13.32");
+  expect(Bun.TOML.parse(read("kit.toml"))).toMatchObject({ kit: { version: "0.13.32" } });
+  // SHA-256 of the unchanged files in the frozen release baseline.
+  const protectedFiles = {
+    "README.md": "2ee1258200be4151f1b0d5140da2f67f29044d334e3af99077592adcadd659e2",
+    "README.zh-CN.md": "3ad7a4ac59c25db576989531f9b9907f1d55aa14ec5adf8ba7c620b7da0bcc87",
+    "core/AGENTS.md": "b1be629c8fae05af54dcfce63cd4fc29c79187656b3d306ee7af6cb74f722664",
+  };
+  for (const [path, hash] of Object.entries(protectedFiles)) {
+    expect(
+      createHash("sha256")
+        .update(readFileSync(join(kit, path)))
+        .digest("hex"),
+      path,
+    ).toBe(hash);
+  }
+  expect(readFileSync(join(kit, "core/AGENTS.md")).length).toBe(7737);
+  const freeze = read("docs/src/02-engine/spec-and-freeze.md");
+  const review = read("docs/src/02-engine/review-model.md");
+  const verify = read("docs/src/02-engine/verify-and-fixtures.md");
+  const cli = read("docs/src/04-operations/cli-and-troubleshooting.md");
+  for (const body of [freeze, review, verify, read("docs/src/README.md")]) expect(body).toContain("v0.13.32");
+  expect(freeze).toMatch(/可重复指定 `--repo <repo>`[^\n]*非法或未挂载[^\n]*整次修订失败[^\n]*全任务/);
+  expect(review).toMatch(/amend 及重冻均保留有效签收前缀[^\n]*B 后续新增提交仍需覆盖/);
+  expect(verify).toMatch(/清理投入不得超过验收本身[^\n]*直接资源不得改列派生残余/);
+  expect(cli).toMatch(/amend[^\n]*--repo[^\n]*省略则影响全任务评审/);
 });
