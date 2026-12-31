@@ -10,6 +10,7 @@ import { findSpecDocumentDrift } from "../../ledger/spec/spec-documents";
 import { readFrozenPayload } from "../../ledger/spec/spec-state";
 import { getSpecState } from "../../ledger/spec/spec-state";
 import type { ReadLedger } from "./ledger-reader";
+import { incompleteRead } from "../../shared/read-observer";
 import {
   evidenceSource,
   EXECUTABLE_EVIDENCE,
@@ -124,7 +125,7 @@ function readAttachment(
 ): Attachment {
   let binding: Binding = { repo: row.repo, branch: row.branch, head_sha: null, freeze_seq: spec.freeze_seq };
   try {
-    function read(): Attachment {
+    function read(specLockScope?: "attachment"): Attachment {
       const candidate = readinessCheckout(ledger, row, task.endpoint);
       if (!hasLocalPushCommit(candidate.dir, candidate.head))
         throw new GitReadUnavailable("The attached commit is unavailable locally.");
@@ -139,7 +140,7 @@ function readAttachment(
         requireDeploymentCi: requiresProductionCi(ledger.workbenchRoot, task.endpoint),
       };
       binding = { ...binding, head_sha: candidate.head };
-      const checked = inspectReadiness(ledger, { ...params, specLockScope: "attachment" }, false);
+      const checked = inspectReadiness(ledger, { ...params, specLockScope }, false);
       const { result, context, review, verification } = checked;
       if (!context || !checked.specification || !review || !verification)
         throw new Error("The attached readiness context could not be resolved.");
@@ -216,7 +217,17 @@ function readAttachment(
       };
     }
     const attachment = JSON.stringify([row.task_id, row.repo, row.branch]);
-    return withAttachmentInputs(attachment, () => withTaskGit(ledger.workbenchRoot, repos, read));
+    return withAttachmentInputs(attachment, () => {
+      try {
+        return withTaskGit(ledger.workbenchRoot, repos, () => read());
+      } catch (error) {
+        if (repos.length < 2) throw error;
+        // The CLI checks task-wide locks. If those inputs cannot be read, retain independent
+        // observations for the readable attachment without caching the degraded result.
+        incompleteRead();
+        return withTaskGit(ledger.workbenchRoot, repos, () => read("attachment"));
+      }
+    });
   } catch (error) {
     const reason =
       error instanceof GitReadUnavailable
