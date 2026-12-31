@@ -83,7 +83,7 @@ export function snapshotProxy(upstream: string) {
   const responseHolds = new Map<string, ResponseHold>();
   const transforms = new Map<string, NonNullable<Rule["transform"]>>();
   const pending = new Set<Rule>();
-  const streams = new Set<AbortController>();
+  const streams = new Map<AbortController, string>();
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -103,7 +103,7 @@ export function snapshotProxy(upstream: string) {
         await rule.release.promise;
       }
       const controller = new AbortController();
-      if (sse) streams.add(controller);
+      if (sse) streams.set(controller, path);
       try {
         const response = await fetch(upstream + path, {
           proxy: "",
@@ -212,9 +212,12 @@ export function snapshotProxy(upstream: string) {
         },
       };
     },
-    disconnect() {
-      for (const controller of streams) controller.abort();
-      streams.clear();
+    disconnect(path?: string) {
+      for (const [controller, streamPath] of streams) {
+        if (path && streamPath !== path) continue;
+        controller.abort();
+        streams.delete(controller);
+      }
     },
     async close() {
       for (const rule of pending) rule.release.resolve();

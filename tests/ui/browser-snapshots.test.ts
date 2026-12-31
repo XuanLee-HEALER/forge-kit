@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { join } from "node:path";
+import { writeFixtureFile } from "./http-fixture";
 import type { Browser, Page } from "playwright-core";
 import type { InstanceCost, SessionList } from "../../ui/src/contracts";
 import type { WorkflowData } from "../../ui/src/pipeline/types";
@@ -765,14 +767,21 @@ test("T10 resource denial withdraws the selected workspace content and leaves ta
 
     await enter(s, hrefA, mark.a);
     await observedSource(page, "open", stream);
-    const first = proxy.hold(sessions, false, forbidden);
+    const clearDenial = proxy.rewrite(sessions, forbidden);
+    const first = proxy.holdResponses(sessions);
     await tab(page, "sessions").click();
     await replyWithin(first.arrived, sessions);
     const sessionPanel = panel(page, "sessions");
     await sessionPanel.locator(".loading-note").waitFor({ state: "visible" });
+    await observedSource(
+      page,
+      "open",
+      `/api/events?${new URLSearchParams({ instance: alpha, task: primaryTask })}`,
+    );
     await first.release();
     const error = sessionPanel.getByRole("alert").filter({ hasText: "Fixture resource denied" });
     await error.waitFor({ state: "visible" });
+    clearDenial();
     expect(await error.getByRole("button", { name: "重试", ...exact }).count()).toBe(0);
     await visible(page, mark.a);
     await tab(page, "overview").click();
@@ -899,6 +908,16 @@ test("T05 rejects a superseded archive search and preserves filters across visib
     await show(page, "Fixture latest archive");
     expect(await query.inputValue()).toBe("latest");
     expect(await status.inputValue()).toBe("CANCELLED");
+    const blueprint = button(page, "配置与健康");
+    await blueprint.click();
+    const start = archiveCalls().length;
+    fixture.registry(fixture.entries.filter((entry) => entry.id === alpha));
+    await observedSource(page, "registry.updated", stream);
+    await show(page, "Fixture latest archive");
+    expect(await query.inputValue()).toBe("latest");
+    expect(await status.inputValue()).toBe("CANCELLED");
+    expect(await blueprint.getAttribute("aria-expanded")).toBe("true");
+    expect(archiveCalls().length).toBeGreaterThan(start);
     await disclosure.click();
     const afterClose = archiveCalls().length;
     const workspaceRefresh = proxy.hold(overview);
@@ -907,5 +926,100 @@ test("T05 rejects a superseded archive search and preserves filters across visib
     await workspaceRefresh.release();
     await show(page, "Fixture folded archive refresh");
     expect(archiveCalls()).toHaveLength(afterClose);
+  });
+}, 30_000);
+
+test("T08 independently reconnects the mounted task stream and rereads its visible sessions", async () => {
+  await exercise("T08-task-reconnect", async ({ page, proxy, traffic }) => {
+    const scoped = `/api/events?${new URLSearchParams({ instance: alpha, task: primaryTask })}`;
+    const sessions = taskApiA + "/sessions";
+    await page.goto(proxy.origin + hrefA + "?tab=sessions");
+    await show(page, mainSession);
+    await observedSource(page, "open", stream);
+    await observedSource(page, "open", scoped);
+    await page.locator(".session-card").getByText(mainSession, exact).click();
+    await show(page, "Main transcript fixture");
+    const transcript = `${sessions}/${mainSession}/transcript`;
+    const reconnect = proxy.hold(scoped, true);
+    proxy.disconnect(scoped);
+    await observedSource(page, "error", scoped);
+    await replyWithin(reconnect.arrived, scoped);
+    const from = traffic.paths.length;
+    const heldSessions = proxy.hold(sessions);
+    const refreshedTranscript = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === transcript && response.status() === 200,
+    );
+    const sessionRecovery = (async () => {
+      await reconnect.release();
+      await observedSource(page, "open", scoped, 2);
+      await replyWithin(heldSessions.arrived, sessions);
+      await heldSessions.release();
+      await show(page, "Main transcript fixture");
+    })();
+    await Promise.all([sessionRecovery, refreshedTranscript]);
+    expect(traffic.paths.slice(from).some((url) => url.pathname === transcript)).toBe(true);
+    expect(
+      (await traceAt(page)).sources.filter((event) => event.path === stream && event.kind === "open"),
+    ).toHaveLength(1);
+    expect(
+      traffic.paths
+        .slice(from)
+        .filter(
+          (url) => url.pathname.startsWith(taskApiA + "/") && ![sessions, transcript].includes(url.pathname),
+        ),
+    ).toEqual([]);
+  });
+}, 30_000);
+
+test("T08 rebind clears the prior binding's focused event", async () => {
+  await exercise("T08-rebound-focus", async ({ fixture, page, proxy, traffic }) => {
+    const rebindTask = "fixture-rebind";
+    fixture.alpha.ledger!.openTask({
+      task_id: rebindTask,
+      title: mark.a,
+      endpoint: "local",
+      depth: "targeted",
+    });
+    fixture.bravo.ledger!.openTask({
+      task_id: rebindTask,
+      title: mark.bravo,
+      endpoint: "local",
+      depth: "targeted",
+    });
+    writeFixtureFile(
+      join(fixture.alpha.path, ".workbench/specs", rebindTask, "scope.md"),
+      "Fixture scope.\n\n## Assumptions & Missing Inputs\n- NONE\n",
+    );
+    const freeze = fixture.alpha.ledger!.freezeSpec({ task_id: rebindTask, locked_test_globs: [] }).spec
+      .freeze_seq!;
+    await page.goto(proxy.origin + taskHref(alpha, rebindTask));
+    await visible(page, mark.a);
+    await observedSource(page, "open", stream);
+    await button(page, `#${freeze}`).click();
+    const events = taskPath(alpha, rebindTask) + "/events";
+    await page.locator(".event-list").waitFor();
+    expect(
+      traffic.paths.some((url) => url.pathname === events && url.searchParams.get("limit") === "1"),
+    ).toBe(true);
+    const sameBinding = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === events && url.searchParams.get("limit") === "1" && response.status() === 200;
+    });
+    fixture.registry(fixture.entries.filter((entry) => entry.id === alpha));
+    await sameBinding;
+    await page.locator(".event-list").waitFor();
+    await page.locator(".event-list details[open]").getByText(`#${freeze}`, exact).waitFor();
+    fixture.registry([{ ...fixture.entries[0]!, root: fixture.bravo.path }]);
+    await alert(page, bindingError).waitFor();
+    const from = traffic.paths.length;
+    await alert(page, bindingError).getByRole("button", { name: "重试" }).click();
+    await visible(page, mark.bravo);
+    await settleFrames(page);
+    expect(
+      traffic.paths
+        .slice(from)
+        .filter((url) => url.pathname === events && url.searchParams.get("limit") === "1"),
+    ).toEqual([]);
+    expect(await page.getByText(mark.a, exact).count()).toBe(0);
   });
 }, 30_000);

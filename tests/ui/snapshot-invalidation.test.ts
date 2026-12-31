@@ -296,3 +296,43 @@ test("T08 a workflow identity mismatch withdraws its dependent evidence without 
   expect(client.get(independent)).toMatchObject({ state: "ready", value: workflowValue("beta") });
   expect(client.bindingState.valid).toBe(true);
 });
+
+test("T08 coalesces completions for two home rows behind one in-flight response", async () => {
+  const fetch = startClient();
+  const path = "/api/home";
+  const home = (alphaStale: boolean) => ({
+    instances: ["alpha", "beta"].map((id) => ({
+      ...workspaceValue(`/fixture/${id}`).instance,
+      id,
+      binding: id,
+      health: workspaceValue(`/fixture/${id}`).health,
+      active_tasks: null,
+      archived_count: null,
+      attention_count: null,
+      freshness:
+        id === "alpha" && alphaStale
+          ? freshness
+          : {
+              stale: false,
+              refreshing: false,
+              refreshed_at: "2026-01-01T00:00:00.000Z",
+            },
+    })),
+  });
+  const response = (stale: boolean) =>
+    Response.json(home(stale), { headers: { "X-Forge-Binding": "alpha,beta" } });
+  const initial = Promise.withResolvers<Response>();
+  responses.set(path, () => initial.promise);
+  const reading = client.read(path, 0);
+  const time = "2026-01-01T00:00:00.000Z";
+  const pendingA = client.complete(path, 1, () => false, time, "alpha");
+  const pendingAB = client.complete(path, 2, () => true, time, "beta", [
+    { revision: 1, instanceId: "alpha", refreshedAt: time },
+    { revision: 2, instanceId: "beta", refreshedAt: time },
+  ]);
+  responses.set(path, () => response(false));
+  initial.resolve(response(true));
+  await Promise.all([reading, pendingA, pendingAB]);
+  expect(client.get(path)).toMatchObject({ state: "ready", value: home(false) });
+  expect(fetch.mock.calls.filter(([requested]) => requested === path)).toHaveLength(2);
+});
