@@ -80,6 +80,8 @@ test("A10 Observatory shows checked advancement provenance alongside actual veri
         page.setDefaultTimeout(5_000);
         const navigation = await page.goto(`http://127.0.0.1:${server.port}${taskHref(instance, f.task)}`);
         expect(navigation?.status()).toBe(200);
+        const openEvidence = () => page.getByText("完整任务证据", { exact: true }).click();
+        await openEvidence();
         const item = page.locator("details.gate-binding").filter({ hasText: `#${proof.seq} verify` });
         await item
           .getByText("当前检查 · 有效，已采信", { exact: true })
@@ -112,6 +114,7 @@ test("A10 Observatory shows checked advancement provenance alongside actual veri
         ]);
         expect(latest.verification).toContainEqual(expect.objectContaining({ head_sha: h2, status: "fail" }));
         await page.reload();
+        await openEvidence();
         await item.getByText("当前检查 · 已失效", { exact: true }).waitFor();
         await item.locator("summary").click();
         expect(await item.innerText()).toContain(latest.evidence_advancements[0].invalid_reason!);
@@ -126,6 +129,7 @@ test("A10 Observatory shows checked advancement provenance alongside actual veri
           expect.objectContaining({ head_sha: h2, status: "pass" }),
         );
         await page.reload();
+        await openEvidence();
         await item.getByText("关账见证 · 已失效", { exact: true }).waitFor();
       } finally {
         await browser.close();

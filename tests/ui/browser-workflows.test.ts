@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Browser, Locator, Page } from "playwright-core";
+import type { TaskDetail } from "../../ui/src/contracts";
 import { sandbox } from "../helpers/sandbox";
 import { archiveTask, mainSession, missingSession, primaryTask } from "./browser-content";
 import { browserBuild, browserFixture, observeBrowser, taskHref } from "./browser-fixture";
@@ -155,8 +156,15 @@ test("R02 empty events, artifact folder and clean change range keep recovery nav
       const preview = "Recovered artifact heading";
       mkdirSync(join(alpha.path, ".workbench/specs", otherTask, "empty-folder"), { recursive: true });
       writeFixtureFile(join(alpha.path, ".workbench/runs", otherTask, file), "# " + preview + "\n");
-      // A normal task always has TASK_OPENED. Exercise a genuine empty result in the evidence panel.
+      // The ledger always has TASK_OPENED; control just the milestone projection for an empty result.
+      await page.route(origin + detailApi + otherTask, async (route) => {
+        const response = await route.fetch();
+        const detail: TaskDetail = await response.json();
+        await route.fulfill({ response, json: { ...detail, milestones: [] } satisfies TaskDetail });
+      });
       await page.goto(origin + taskHref("alpha", otherTask));
+      await page.getByText("完整任务证据", exact).click();
+      await shown(page.getByText("没有符合条件的里程碑。", exact));
       await page.getByRole("button", { name: "账本事件 ↗", ...exact }).click();
       const emptyEvents = page.waitForResponse((response) => {
         const url = new URL(response.url());
@@ -190,6 +198,9 @@ test("R02 empty events, artifact folder and clean change range keep recovery nav
       await page.waitForURL(origin + "/w/alpha");
       await page.getByRole("link", { name: primaryTask, ...exact }).click();
       await shown(page.getByRole("tabpanel", { name: "门禁与进展", ...exact }));
+      await page.getByText("完整任务证据", exact).click();
+      await shown(page.getByRole("button", { name: "原始事件", ...exact }).first());
+      expect(await page.getByText("没有符合条件的里程碑。", exact).count()).toBe(0);
       await page.getByRole("button", { name: "账本事件 ↗", ...exact }).click();
       await shown(page.getByText("TASK_OPENED", exact).first());
       expect(await page.getByText("没有匹配的事件。", exact).count()).toBe(0);
