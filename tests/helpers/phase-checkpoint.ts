@@ -11,7 +11,7 @@ export const phaseSession = "fixture-main";
 export const phaseRoles = ["business", "quality"];
 export const phaseStages = ["build", "test", "docs"];
 
-function fixture(s: ReturnType<typeof sandbox>) {
+function fixture(s: ReturnType<typeof sandbox>, roles = phaseRoles, thirdRepo = false) {
   s.fresh();
   s.env.FORGE_SESSION_ID = phaseSession;
   const call = (...args: string[]) => s.run([s.forge, ...args]);
@@ -41,7 +41,7 @@ process.exit(JSON.parse(readFileSync(${JSON.stringify(codePath)}, "utf8"))[${ind
       ".workbench/workbench.yaml",
       stringify({
         ...original,
-        repos: ["service", "sibling"],
+        repos: ["service", "sibling", ...(thirdRepo ? ["third"] : [])],
         extensions: {
           actions,
           stages: Object.fromEntries(
@@ -52,7 +52,7 @@ process.exit(JSON.parse(readFileSync(${JSON.stringify(codePath)}, "utf8"))[${ind
           ),
           delivery: { endpoint: "local" },
           verification: { environment: "worktree", stages: phaseStages },
-          review: { required_roles: { full: phaseRoles } },
+          review: { required_roles: { full: roles } },
         },
       }),
     );
@@ -80,6 +80,7 @@ process.exit(JSON.parse(readFileSync(${JSON.stringify(codePath)}, "utf8"))[${ind
   }
   const primary = repo("service");
   const sibling = repo("sibling");
+  const tertiary = thirdRepo ? repo("third") : undefined;
   type Repo = typeof primary;
   const target = (r: Repo) => ["--repo", r.name, "--branch", r.branch];
   const attachment = (r: Repo) => [...target(r), "--worktree", r.dir, "--base", r.base, "--head", r.head()];
@@ -113,9 +114,9 @@ process.exit(JSON.parse(readFileSync(${JSON.stringify(codePath)}, "utf8"))[${ind
       return ledger("freeze", id, "--lock-tests", "contract.txt").spec.freeze_seq as number;
     }
     if (frozen) freeze();
-    function amend(refreeze = true) {
-      ledger("amend", id, "--scope", "requirement", "--reason", "Fixture requirement change");
-      writeFileSync(ssot, "Revised fixture requirement.\n\n## Assumptions & Missing Inputs\n- NONE\n");
+    function amend(refreeze = true, ...args: string[]) {
+      ledger("amend", id, "--scope", "requirement", "--reason", "Fixture requirement change", ...args);
+      writeFileSync(ssot, "Revised fixture requirement.\n" + readFileSync(ssot, "utf8"));
       return refreeze ? freeze() : undefined;
     }
     const phase = (action: string, ...args: string[]) =>
@@ -149,10 +150,10 @@ process.exit(JSON.parse(readFileSync(${JSON.stringify(codePath)}, "utf8"))[${ind
         ...args,
       );
     }
-    function review(r = primary, roles = phaseRoles) {
+    function review(r = primary, selectedRoles = roles) {
       const pending = plan(r);
       for (const range of pending.dispatch_ranges) {
-        for (const role of range.roles.filter((role: string) => roles.includes(role))) {
+        for (const role of range.roles.filter((role: string) => selectedRoles.includes(role))) {
           success(reviewRecord(r, role, "--base", range.base, "--head", range.head, "--status", "pass"));
         }
       }
@@ -198,26 +199,30 @@ process.exit(JSON.parse(readFileSync(${JSON.stringify(codePath)}, "utf8"))[${ind
     };
   }
   const trace = () => (existsSync(tracePath) ? readFileSync(tracePath, "utf8").trim().split("\n") : []);
-  return { s, call, ledger, primary, sibling, configure, trace, open, target };
+  return { s, call, ledger, primary, sibling, tertiary, configure, trace, open, target };
 }
 
 export type PhaseFixture = ReturnType<typeof fixture>;
 export type PhaseTask = ReturnType<PhaseFixture["open"]>;
 
-export function withPhaseFixture(run: (f: PhaseFixture) => void) {
+export function withPhaseFixture(run: (f: PhaseFixture) => void, roles = phaseRoles, thirdRepo = false) {
   const s = sandbox();
   try {
-    run(fixture(s));
+    run(fixture(s, roles, thirdRepo));
   } finally {
     s.cleanup();
     expect(existsSync(s.root)).toBe(false);
   }
 }
 
-export async function withAsyncPhaseFixture(run: (f: PhaseFixture) => Promise<void>) {
+export async function withAsyncPhaseFixture(
+  run: (f: PhaseFixture) => Promise<void>,
+  roles = phaseRoles,
+  thirdRepo = false,
+) {
   const s = sandbox();
   try {
-    await run(fixture(s));
+    await run(fixture(s, roles, thirdRepo));
   } finally {
     s.cleanup();
     expect(existsSync(s.root)).toBe(false);
