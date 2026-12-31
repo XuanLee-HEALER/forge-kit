@@ -1,6 +1,15 @@
 import { expect } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
+import { userInfo } from "node:os";
 import { stringify } from "yaml";
 import type { Registry } from "../../src/instance-registry/registry";
 import { kit, sandbox } from "../helpers/sandbox";
@@ -9,7 +18,7 @@ export const sourceEntry = join(kit, "src/bin/cli.ts");
 export const timestamp = "2026-01-01T00:00:00.000Z";
 
 /** Use a clean environment and shims for the only two host-management commands. */
-export function adminFixture() {
+export function adminFixture({ temporaryWork = false } = {}) {
   const s = sandbox();
   const root = realpathSync(s.root);
   const registry = join(root, "fixture", "ui-registry.json");
@@ -77,6 +86,11 @@ if (${JSON.stringify(command)} === "launchctl") {
     writeFileSync(join(target, ".workbench/workbench.yaml"), stringify({ name, repos: [] }));
     return target;
   }
+  // The ordinary workbench exercises default registration outside system temporary trees.
+  // Keep account state and all other fixture resources isolated under the sandbox.
+  const work = temporaryWork
+    ? s.work
+    : realpathSync(mkdtempSync(join(userInfo().homedir, ".forge-ui-test-")));
   function run(
     args: string[],
     options: { cwd?: string; env?: NodeJS.ProcessEnv; entry?: string; preload?: string } = {},
@@ -90,7 +104,7 @@ if (${JSON.stringify(command)} === "launchctl") {
         options.entry ?? sourceEntry,
         ...args,
       ],
-      { cwd: options.cwd ?? s.work, env: options.env ?? env, timeout: 15_000 },
+      { cwd: options.cwd ?? work, env: options.env ?? env, timeout: 15_000 },
     );
     return { code: result.exitCode, out: result.stdout.toString(), err: result.stderr.toString() };
   }
@@ -122,6 +136,11 @@ if (${JSON.stringify(command)} === "launchctl") {
   }
   return {
     ...s,
+    work,
+    cleanup() {
+      if (!temporaryWork) rmSync(work, { recursive: true, force: true });
+      s.cleanup();
+    },
     root,
     registry,
     xdg,
