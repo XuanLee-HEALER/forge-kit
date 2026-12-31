@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { type ArtifactProbe, probeArtifact, takeProbe } from "./session-fixture-probe";
@@ -30,47 +30,44 @@ if (artifact) {
     throw new Error("Artifact probe requires isolated paths");
   probeArtifact(artifact);
 }
-// Bun's built-in ESM bindings are immutable. Route FS imports in the UI reader through
-// an equivalent test-only loader, with the native FS operations retained behind the probe.
-const probe = JSON.stringify(join(import.meta.dir, "session-fixture-probe.ts"));
-Bun.plugin({
-  name: "Fixture Codex I/O probe",
-  setup(build) {
-    build.onLoad(
-      { filter: /\/src\/(?:ui|audit|shared|ledger\/(?:archive|cost|rollout)|rollout)\/.*\.ts$/ },
-      ({ path }) => ({
-        loader: "ts",
-        contents:
-          readFileSync(path, "utf8").replaceAll('"node:fs"', probe) +
-          (path.includes("/src/ui/sessions/") ||
-          (artifact && /\/src\/ui\/http\/artifact(?:s|-image)\.ts$/.test(path))
-            ? `
-import { probeBuffer as Buffer } from ${probe};
-`
-            : "") +
-          (path.endsWith("/src/ui/sessions/observer.ts")
-            ? `
-import { observerSetTimeout as setTimeout, observerClearTimeout as clearTimeout } from ${probe};
-`
-            : ""),
-      }),
-    );
-  },
-});
-if (process.env.FORGE_FIXTURE_MARKDOWN_PROBE === "1") {
-  const react = Bun.markdown.react;
-  Bun.markdown.react = (text, ...args) => {
-    appendFileSync(join(root, "markdown-parser-inputs.jsonl"), JSON.stringify(text) + "\n");
-    if (
-      typeof text === "string" &&
-      text.includes("FIXTURE_PARSER_FAILURE") &&
-      existsSync(join(root, "fail-markdown-parser"))
-    ) {
-      throw new Error("Synthetic Markdown parser failure");
-    }
-    return react(text, ...args);
-  };
+process.env.FORGE_FIXTURE_PROBE_ROOT = root;
+if (artifact) process.env.FORGE_FIXTURE_ARTIFACT = JSON.stringify(artifact);
+await import("./session-fixture-preload");
+const spawn = Bun.spawn;
+Bun.spawn = ((...args: Parameters<typeof Bun.spawn>) => {
+  const [command, options] = args;
+  if (Array.isArray(command) && command[1]?.endsWith("/src/ui/http/server.ts")) {
+    return Reflect.apply(spawn, Bun, [
+      [command[0], "--preload", join(import.meta.dir, "session-fixture-preload.ts"), ...command.slice(1)],
+      { ...options, env: { ...process.env, FORGE_FIXTURE_WORKER: "1" } },
+    ]);
+  }
+  return Reflect.apply(spawn, Bun, args);
+}) as typeof Bun.spawn;
+
+function combinedProbe() {
+  const current = takeProbe();
+  const log = join(root, "worker-probes.jsonl");
+  if (!existsSync(log)) return current;
+  // Only consume complete lines, including those recorded by background jobs.
+  const text = readFileSync(log, "utf8");
+  const records = text
+    .slice(0, text.lastIndexOf("\n") + 1)
+    .split("\n")
+    .filter(Boolean);
+  for (const line of records.slice(workerRecords)) {
+    const worker = JSON.parse(line) as ReturnType<typeof takeProbe>;
+    current.reads.push(...worker.reads);
+    current.entries.push(...worker.entries);
+    current.largestBuffer = Math.max(current.largestBuffer, worker.largestBuffer);
+    current.watchPaths.push(...worker.watchPaths);
+    current.activeTimers += worker.activeTimers;
+    current.scheduledTimers += worker.scheduledTimers;
+  }
+  workerRecords = records.length;
+  return current;
 }
+let workerRecords = 0;
 const { startUiServer } = await import("../../src/ui/http/server");
 const server = startUiServer({ host: "127.0.0.1", port: 0, registryPath, staticRoot });
 process.on("message", async (message) => {
@@ -85,11 +82,11 @@ process.on("message", async (message) => {
       if (!(error instanceof UiError)) throw error;
       directArtifactError = { status: error.status, code: error.code };
     }
-    process.send?.({ ...takeProbe(), directArtifactError });
+    process.send?.({ ...combinedProbe(), directArtifactError });
     return;
   }
   if (message === "probe") {
-    process.send?.(takeProbe());
+    process.send?.(combinedProbe());
     return;
   }
   if (message !== "stop") return;

@@ -417,7 +417,10 @@ test("T07 Last-Event-ID replays continuous observations and recovers observation
     await server.stop();
     const restarted = await f.start();
     const afterRestart = await f.connect(restarted, "alpha", task, gap.id);
-    const outdated = await afterRestart.next("snapshot.required");
+    const outdated = await afterRestart.next(
+      "snapshot.required",
+      ({ reason }) => reason === "cursor_unavailable",
+    );
     expect(outdated.data.reason).toBe("cursor_unavailable");
     expect(activityFrames(afterRestart).length).toBe(0);
     const afterRestartSnapshot = await node(f, restarted, "alpha", task, rootId);
