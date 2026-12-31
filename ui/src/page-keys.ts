@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "preact/hooks";
+import { useLayoutEffect, useRef } from "react";
 import { taskTabOrder } from "./registry/types";
 import { type Navigate, type Route, selectTaskTab } from "./route";
 
@@ -94,11 +94,13 @@ export function handlePageKey(event: KeyboardEvent, route: Route, navigate: Navi
       }
     }
   } else if (event.key === "Escape" && !event.repeat) {
-    const doctor = document.querySelector<HTMLDetailsElement>(".masthead details.health[open]");
-    if (!doctor) return;
+    const blueprint = document.querySelector<HTMLButtonElement>(
+      '.telemetry-disclosure[data-panel="blueprint"][aria-expanded="true"]',
+    );
+    if (!blueprint) return;
     event.preventDefault();
-    doctor.open = false;
-    doctor.querySelector<HTMLElement>(":scope > summary")?.focus();
+    blueprint.click();
+    blueprint.focus();
   } else if (hasWorkspace && route.taskId && /^[1-5]$/.test(event.key)) {
     event.preventDefault();
     selectTaskTab(route, navigate, taskTabOrder[Number(event.key) - 1]);

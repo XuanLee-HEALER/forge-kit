@@ -1,6 +1,7 @@
-import { createContext } from "preact";
-import { useContext, useLayoutEffect, useMemo, useState } from "preact/hooks";
+import { createContext } from "react";
+import { useContext, useLayoutEffect, useMemo, useState } from "react";
 import type { Overview, SessionList, TaskDetail } from "./contracts";
+import { validateWorkflow } from "./pipeline/validate";
 
 interface Failure {
   message: string;
@@ -49,7 +50,7 @@ async function responseFailure(response: Response): Promise<Failure> {
 async function fetchResource(path: string, signal: AbortSignal): Promise<Resource<unknown>> {
   let response: Response | undefined;
   try {
-    response = await fetch(path, { signal, redirect: "error" });
+    response = await fetch(path, { signal, mode: "same-origin", redirect: "error" });
     if (!response.ok) return { state: "failed", error: await responseFailure(response) };
     return { state: "ready", value: await response.json(), binding: response.headers.get("X-Forge-Binding") };
   } catch {
@@ -57,7 +58,7 @@ async function fetchResource(path: string, signal: AbortSignal): Promise<Resourc
   }
 }
 
-export type Completion = { revision: number; refreshedAt?: string };
+export type Completion = { revision: number; refreshedAt?: string; instanceId?: string };
 
 interface PendingRequest {
   generation: number;
@@ -73,8 +74,8 @@ interface Observation {
 
 interface SnapshotScope {
   instanceId: string;
-  root: string;
-  binding: string;
+  root?: string;
+  binding?: string;
   refreshRegistry: () => void;
 }
 
@@ -101,6 +102,16 @@ export class SnapshotClient {
     return { version: this.bindingVersion, valid: !this.bindingInvalid && !this.disposed };
   }
 
+  /** Expose only accepted and currently observed archive pages to local navigation. */
+  observed<T>(prefix: string): T[] {
+    return [...this.observations.keys()]
+      .filter((path) => path.startsWith(prefix))
+      .flatMap((path) => {
+        const resource = this.get<T>(path);
+        return resource.state === "ready" ? [resource.value] : [];
+      });
+  }
+
   /** An active panel retains its own current value even when the revisit cache fills up. */
   get<T>(path: string): Resource<T> {
     return (this.observations.get(path)?.resource ?? this.snapshots.get(path) ?? loading) as Resource<T>;
@@ -109,6 +120,13 @@ export class SnapshotClient {
   /** Concurrent readers share an in-flight request unless a newer notice supersedes it. */
   read(path: string, revision: number, force = false): Promise<void> {
     if (this.disposed) return Promise.resolve();
+    if (
+      this.scope &&
+      (!this.scope.binding || this.bindingInvalid) &&
+      path !== "/api/home" &&
+      !this.isMain(path)
+    )
+      return Promise.resolve();
     const previous = this.requests.get(path);
     if (!force && previous && previous.revision >= revision) return previous.promise;
     this.cancel(path);
@@ -127,8 +145,7 @@ export class SnapshotClient {
         } else if (mismatch === "resource") {
           this.invalidateResource(path, bindingFailure);
         } else {
-          if (this.scope && path === `${instanceApi(this.scope.instanceId)}/overview`)
-            this.bindingInvalid = false;
+          if (this.scope && this.isMain(path)) this.bindingInvalid = false;
           this.readRevisions.set(resource, Math.max(revision, previous?.revision ?? revision));
           this.remember(path, resource);
           this.publish(path, resource);
@@ -156,15 +173,23 @@ export class SnapshotClient {
     revision: number,
     current: () => boolean,
     refreshedAt?: string,
+    instanceId?: string,
   ): Promise<void> {
     const pending = this.requests.get(path);
     if (pending) await pending.promise;
     if (!current() || this.disposed || this.requests.has(path)) return;
     const resource = this.get<{ freshness?: { stale?: boolean; refreshed_at?: string | null } }>(path);
     if (resource.state !== "ready" || resource.updateError) return;
-    const freshness = resource.value.freshness;
+    const freshness =
+      path === "/api/home"
+        ? (
+            resource.value as {
+              instances?: Array<{ id: string; freshness?: typeof resource.value.freshness }>;
+            }
+          ).instances?.find((row) => row.id === instanceId)?.freshness
+        : resource.value.freshness;
     if (!freshness) return;
-    if ((this.readRevisions.get(resource) ?? -1) >= revision) return;
+    if ((this.readRevisions.get(resource) ?? -1) >= revision && !freshness.stale) return;
     if (!freshness.stale && refreshedAt && freshness.refreshed_at && freshness.refreshed_at >= refreshedAt)
       return;
     await this.read(path, revision);
@@ -275,13 +300,13 @@ export class SnapshotClient {
     this.bindingVersion += 1;
     this.bindingInvalid = true;
     this.invalidate(() => true, error);
-    this.scope?.refreshRegistry();
   }
 
   /** A denied or mismatched task root also withdraws the task's dependent snapshots. */
   private invalidateResource(path: string, error: Failure): void {
     const task = taskPath.exec(path.split("?")[0]);
-    if (task && !task[3]) this.invalidate((key) => this.inTask(key, task[1]), error);
+    if (task && (!task[3] || task[3] === "workflow"))
+      this.invalidate((key) => this.inTask(key, task[1]), error);
     else this.invalidate((key) => key === path, error);
   }
 
@@ -289,7 +314,11 @@ export class SnapshotClient {
   private invalidateFailure(path: string, error: Failure): boolean {
     const address = path.split("?")[0];
     const task = taskPath.exec(address);
-    if (task && (error.scope === "task" || (error.status === 404 && !error.scope && !task[3]))) {
+    if (
+      task &&
+      (error.scope === "task" ||
+        (error.status === 404 && !error.scope && (!task[3] || task[3] === "workflow")))
+    ) {
       this.invalidate((key) => this.inTask(key, task[1]), error);
       return true;
     }
@@ -307,7 +336,11 @@ export class SnapshotClient {
       this.invalidateInstance(error);
       return true;
     }
-    if (error.status === 403 || error.status === 404 || (task && !task[3] && !error.retryable)) {
+    if (
+      error.status === 403 ||
+      error.status === 404 ||
+      (task && (!task[3] || task[3] === "workflow") && !error.retryable)
+    ) {
       this.invalidateResource(path, error);
       return true;
     }
@@ -330,21 +363,76 @@ export class SnapshotClient {
     return address === base || address.startsWith(`${base}/`);
   }
 
+  private isMain(path: string): boolean {
+    return /\/(workspace|workflow|overview)$/.test(path);
+  }
+
+  withdraw(): void {
+    this.invalidateInstance(bindingFailure);
+  }
+
   /** Check the physical binding for every instance response and the embedded identities where available. */
   private mismatch(path: string, resource: Ready<unknown>): "instance" | "resource" | null {
+    if (path === "/api/home") {
+      const rows = (
+        resource.value as {
+          instances?: Array<{
+            id: unknown;
+            root: unknown;
+            binding: unknown;
+            health: unknown;
+            active_tasks: unknown;
+            freshness: unknown;
+          }>;
+        }
+      )?.instances;
+      if (
+        !Array.isArray(rows) ||
+        rows.some(
+          (row) =>
+            !row ||
+            typeof row.id !== "string" ||
+            typeof row.root !== "string" ||
+            typeof row.binding !== "string" ||
+            !row.binding ||
+            !row.health ||
+            !row.freshness ||
+            !(row.active_tasks === null || Array.isArray(row.active_tasks)),
+        ) ||
+        rows.map((row) => row.binding).join(",") !== (resource.binding ?? "")
+      )
+        return "resource";
+      return null;
+    }
     if (!this.scope) return null;
     const { instanceId, root, binding } = this.scope;
     const address = path.split("?")[0];
     const base = instanceApi(instanceId);
-    if (!binding || resource.binding !== binding || !address.startsWith(`${base}/`)) return "instance";
-    if (address === `${base}/overview`) {
+    if (!resource.binding || (binding && resource.binding !== binding) || !address.startsWith(`${base}/`))
+      return "instance";
+    if (address === `${base}/overview` || address === `${base}/workspace`) {
       const instance = (resource.value as Overview | null)?.instance;
-      if (instance?.id !== instanceId || instance.root !== root) return "instance";
+      if (
+        instance?.id !== instanceId ||
+        typeof instance.root !== "string" ||
+        (root && instance.root !== root)
+      )
+        return "instance";
+      this.scope.root = instance.root;
     }
     const task = taskPath.exec(address);
-    if (!task) return null;
-    if (!task[3] && (resource.value as TaskDetail | null)?.task?.task_id !== decodeURIComponent(task[2]))
+    if (!task) {
+      if (!binding && this.isMain(path)) this.scope.binding = resource.binding;
+      return null;
+    }
+    if (
+      (!task[3] || task[3] === "workflow") &&
+      (resource.value as TaskDetail | null)?.task?.task_id !== decodeURIComponent(task[2])
+    )
       return "resource";
+    if (task[3] === "workflow" && !validateWorkflow(resource.value)) return "resource";
+    if (!binding && this.isMain(path)) this.scope.binding = resource.binding;
+    if (!this.scope.binding) return "instance";
     if (
       task[3] === "sessions" &&
       (resource.value as SessionList | null)?.task_id !== decodeURIComponent(task[2])
@@ -371,11 +459,17 @@ export function useResource<T>(path: string | null, revision = 0, completion?: C
   useLayoutEffect(() => {
     if (!path || !completion) return;
     let current = true;
-    void client.complete(path, completion.revision, () => current, completion.refreshedAt);
+    void client.complete(
+      path,
+      completion.revision,
+      () => current,
+      completion.refreshedAt,
+      completion.instanceId,
+    );
     return () => {
       current = false;
     };
-  }, [path, completion, client]);
+  }, [path, completion?.revision, completion?.refreshedAt, completion?.instanceId, client]);
 
   return {
     resource: path ? client.get<T>(path) : loading,

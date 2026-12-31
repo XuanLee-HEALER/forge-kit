@@ -1,6 +1,8 @@
 import { Search } from "./icons";
-import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { SnapshotClient } from "./client";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { instanceApi, instanceHref, useResource, type SnapshotClient } from "./client";
+import type { HomeData, WorkspaceData } from "./telemetry";
+import type { ArchivedData } from "./telemetry/types";
 import { State } from "./components";
 import { type JumpTarget, jumpTargets, matchJumpTargets } from "./jump-targets";
 import { canFocus, handlePageKey, useWorkspaceKeys } from "./page-keys";
@@ -21,7 +23,7 @@ interface QuickJumpProps {
   route: Route;
   navigate: Navigate;
   client?: SnapshotClient;
-  binding?: string;
+  workspace?: WorkspaceData;
 }
 
 function JumpOption({
@@ -36,27 +38,27 @@ function JumpOption({
   return (
     <div
       id={optionId(entry)}
-      class="quick-jump-option"
+      className="quick-jump-option"
       role="option"
       aria-selected={selected}
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => choose(entry)}
     >
-      <div class="quick-jump-label">
+      <div className="quick-jump-label">
         <strong>{entry.label}</strong>
         {(entry.kind === "task" || (entry.kind === "instance" && entry.id !== entry.label)) && (
           <code>{entry.id}</code>
         )}
         {entry.kind === "task" && entry.parentId && (
-          <code class="quick-jump-parent" title={entry.parentId}>
+          <code className="quick-jump-parent" title={entry.parentId}>
             子任务 · 父 {entry.parentId}
           </code>
         )}
       </div>
       {entry.kind === "task" && <State state={entry.status} />}
-      {entry.kind === "instance" && entry.current && <span class="state">当前</span>}
+      {entry.kind === "instance" && entry.current && <span className="state">当前</span>}
       {entry.kind === "instance" && entry.offline && (
-        <span class="state" data-state="unavailable">
+        <span className="state" data-state="unavailable">
           离线
         </span>
       )}
@@ -64,37 +66,44 @@ function JumpOption({
   );
 }
 
-/** One modal session per instance binding, using the same local overview that feeds Doctor. */
-export function QuickJump({ navbar, route, navigate, client, binding }: QuickJumpProps) {
+/** One modal session per route binding, using accepted local and global candidates. */
+export function QuickJump({ navbar, route, navigate, client, workspace }: QuickJumpProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [session, setSession] = useState<JumpSession>();
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState<string>();
-  const { instance, instances } = navbar;
-
-  const readScope = () => {
-    const state = client?.bindingState;
-    const valid = state?.valid === true && instance?.online === true && Boolean(binding);
-    return { key: JSON.stringify([route.instanceId, instance?.root, binding, state?.version, valid]), valid };
-  };
-
+  const instanceId = navbar.instanceId;
+  const readScope = () => ({
+    key: JSON.stringify([route.instanceId, route.taskId, client?.bindingState.version]),
+    valid: client?.bindingState.valid,
+  });
   const scope = readScope();
   const open = session?.scope === scope.key;
-  const overview = navbar.overview?.resource;
-  const snapshot =
-    scope.valid &&
-    overview?.state === "ready" &&
-    overview.binding === binding &&
-    overview.value.instance.id === instance?.id &&
-    overview.value.instance.root === instance?.root
-      ? overview.value
-      : undefined;
-  const instanceId = scope.valid ? instance?.id : undefined;
-  const allGroups = useMemo(
-    () => (open ? jumpTargets(instanceId, route.taskId, snapshot, instances, instance?.id) : []),
-    [open, instanceId, route.taskId, snapshot, instances, instance?.id],
-  );
+  const home = useResource<HomeData>(open ? "/api/home" : null);
+  const instances = home.resource.state === "ready" ? home.resource.value.instances : undefined;
+  const allGroups = useMemo(() => {
+    if (!open) return [];
+    const tasks = new Map<
+      string,
+      { instanceId: string; task: import("./contracts").TaskIdentity & { parent_task_id?: string | null } }
+    >();
+    for (const row of instances ?? [])
+      for (const task of row.active_tasks ?? [])
+        tasks.set(JSON.stringify([row.id, task.task_id]), { instanceId: row.id, task });
+    if (instanceId) {
+      for (const task of workspace?.active_tasks ?? [])
+        tasks.set(JSON.stringify([instanceId, task.task_id]), { instanceId, task });
+      for (const page of client?.observed<ArchivedData>(`${instanceApi(instanceId)}/archived?`) ?? []) {
+        for (const task of page.archived_tasks)
+          tasks.set(JSON.stringify([instanceId, task.task_id]), {
+            instanceId,
+            task: { ...task, parent_task_id: task.parent?.task_id },
+          });
+      }
+    }
+    return jumpTargets(instanceId, route.taskId, instances, instanceId, [...tasks.values()]);
+  }, [open, instanceId, route.taskId, instances, workspace, client]);
   const groups = useMemo(() => matchJumpTargets(allGroups, query), [allGroups, query]);
   const matches = useMemo(() => groups.flatMap(({ entries }) => entries), [groups]);
   const activeIndex = Math.max(
@@ -125,7 +134,7 @@ export function QuickJump({ navbar, route, navigate, client, binding }: QuickJum
       return;
     close();
     if (entry.kind === "tab") selectTaskTab(route, navigate, entry.id);
-    else if (entry.kind === "instance") navbar.selectInstance(entry.id);
+    else if (entry.kind === "instance") navigate(instanceHref(entry.id));
     else navigate(entry.href);
   };
 
@@ -153,7 +162,7 @@ export function QuickJump({ navbar, route, navigate, client, binding }: QuickJum
       return;
     }
     if (!dialog.current?.open) {
-      handlePageKey(event, route, navigate, Boolean(instance));
+      handlePageKey(event, route, navigate, Boolean(instanceId));
       return;
     }
     if (event.key === "Escape") {
@@ -176,7 +185,7 @@ export function QuickJump({ navbar, route, navigate, client, binding }: QuickJum
       {open && (
         <dialog
           ref={dialog}
-          class="quick-jump"
+          className="quick-jump"
           aria-label={panelName}
           // Only the guarded key handler may turn an Escape into a dismissal.
           onCancel={(event) => event.preventDefault()}
@@ -192,8 +201,8 @@ export function QuickJump({ navbar, route, navigate, client, binding }: QuickJum
               close();
           }}
         >
-          <div class="quick-jump-surface">
-            <label class="control quick-jump-search">
+          <div className="quick-jump-surface">
+            <label className="control quick-jump-search">
               <Search size={16} aria-hidden="true" />
               <input
                 ref={input}
@@ -206,16 +215,16 @@ export function QuickJump({ navbar, route, navigate, client, binding }: QuickJum
                 aria-activedescendant={active ? optionId(active) : undefined}
                 placeholder="搜索工作台、任务或页面"
                 value={query}
-                onInput={(event) => {
+                onChange={(event) => {
                   setQuery(event.currentTarget.value);
                   setHighlight(undefined);
                 }}
               />
             </label>
-            <div class="quick-jump-list" id={listId} role="listbox" aria-label="快速跳转结果">
+            <div className="quick-jump-list" id={listId} role="listbox" aria-label="快速跳转结果">
               {groups.map(({ label, entries }) => (
                 <div key={label} role="group" aria-label={label}>
-                  <div class="quick-jump-group-label" aria-hidden="true">
+                  <div className="quick-jump-group-label" aria-hidden="true">
                     {label}
                   </div>
                   {entries.map((entry) => (
@@ -230,11 +239,11 @@ export function QuickJump({ navbar, route, navigate, client, binding }: QuickJum
               ))}
             </div>
             {matches.length === 0 && (
-              <p class="quick-jump-empty" role="status">
+              <p className="quick-jump-empty" role="status">
                 没有匹配的结果。
               </p>
             )}
-            <footer class="quick-jump-hint">1–5 切标签 · / 聚焦搜索 · Esc 关闭</footer>
+            <footer className="quick-jump-hint">1–5 切标签 · / 聚焦搜索 · Esc 关闭</footer>
           </div>
         </dialog>
       )}

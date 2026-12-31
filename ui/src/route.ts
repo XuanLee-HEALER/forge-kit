@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "preact/hooks";
+import { useCallback, useEffect, useState } from "react";
 import { taskHref } from "./client";
 import type { StageId } from "./contracts";
 import { type DigTarget, type TaskTab, taskTabs } from "./registry/types";
@@ -70,7 +70,14 @@ export function useRoute() {
       )
         return;
       const link = event.target instanceof Element ? event.target.closest("a") : null;
-      if (!link || link.origin !== location.origin || !link.pathname.startsWith("/w/") || link.target) return;
+      if (
+        !link ||
+        link.origin !== location.origin ||
+        (link.pathname !== "/" && !link.pathname.startsWith("/w/")) ||
+        link.target ||
+        link.hash
+      )
+        return;
       event.preventDefault();
       navigate(link.pathname + link.search);
     };
