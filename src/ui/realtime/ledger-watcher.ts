@@ -101,8 +101,8 @@ export function watchLedger(
   );
 
   function schedule() {
-    if (closed) return;
-    clearTimeout(timer);
+    // Anchor the window to its first signal so duplicate events or sustained writes cannot postpone it.
+    if (closed || timer !== undefined) return;
     timer = setTimeout(() => {
       timer = undefined;
       readLatest();
