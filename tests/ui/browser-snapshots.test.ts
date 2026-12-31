@@ -1060,6 +1060,160 @@ async function revalidateBinding(
   }
 }
 
+test("T08 restores independent Markdown positions and focus only for the current file and binding", async () => {
+  await exercise("T08-restore-markdown", async (s) => {
+    const { fixture, page, proxy } = s;
+    const files = ["wide-a.md", "wide-b.md"] as const;
+    for (const instance of [fixture.alpha, fixture.bravo]) {
+      for (const file of files) {
+        const content = [
+          "# Fixture " + file,
+          "```txt\n" + "wide-code-".repeat(160) + "\n```",
+          "| Left | Right |\n| --- | --- |\n| " + "wide-cell-".repeat(160) + " | Fixture end |",
+        ].join("\n\n");
+        writeFixtureFile(join(instance.path, ".workbench/specs", primaryTask, file), content);
+      }
+    }
+    await page.goto(proxy.origin + hrefA + "?tab=artifacts");
+    await observedSource(page, "open", stream);
+    const drawer = panel(page, "artifacts");
+    const tree = drawer.getByRole("navigation", { name: "任务文件" });
+    const preview = drawer.locator(".file-preview");
+    const code = preview.getByRole("region", { name: "代码块", ...exact });
+    const table = preview.getByRole("region", { name: "Markdown 表格", ...exact });
+    const regions = [code, table];
+    async function selectFile(file: string) {
+      const root = tree.getByRole("button", { name: "specs/", ...exact });
+      if ((await root.getAttribute("aria-expanded")) !== "true") await root.click();
+      await tree.getByRole("button", { name: file, ...exact }).click();
+      await preview.getByRole("heading", { name: "Fixture " + file, ...exact }).waitFor();
+      await code.waitFor();
+      await table.waitFor();
+    }
+    const positions = () => Promise.all(regions.map((region) => region.evaluate((node) => node.scrollLeft)));
+    const focus = () =>
+      Promise.all(regions.map((region) => region.evaluate((node) => document.activeElement === node)));
+
+    await selectFile(files[0]);
+    for (const [index, region] of regions.entries()) {
+      await region.focus();
+      await region.evaluate(
+        (node, x) => {
+          node.scrollLeft = x;
+        },
+        240 + index * 170,
+      );
+    }
+    const original = await positions();
+    expect(original).toEqual([240, 410]);
+    expect(await focus()).toEqual([false, true]);
+    await settleFrames(page);
+
+    for (const [index, focused] of [table, code].entries()) {
+      await focused.focus();
+      await settleFrames(page);
+      await revalidateBinding(
+        s,
+        detailA,
+        index === 0 ? fixture.entries.filter((entry) => entry.id === alpha) : fixture.entries,
+        index + 1,
+        () => code.waitFor({ state: "detached" }),
+      );
+      await code.waitFor();
+      await table.waitFor();
+      await settleFrames(page);
+      expect(await positions()).toEqual(original);
+      expect(await focus()).toEqual(index === 0 ? [false, true] : [true, false]);
+      expect(await preview.getByRole("heading", { name: "Fixture " + files[0], ...exact }).count()).toBe(1);
+    }
+
+    await selectFile(files[1]);
+    expect(await positions()).toEqual([0, 0]);
+    expect(await focus()).toEqual([false, false]);
+    await selectFile(files[0]);
+    expect(await positions()).toEqual([0, 0]);
+    expect(await focus()).toEqual([false, false]);
+
+    await table.focus();
+    await table.evaluate((node) => {
+      node.scrollLeft = 410;
+    });
+    expect(await positions()).toEqual([0, 410]);
+    expect(await focus()).toEqual([false, true]);
+    await settleFrames(page);
+    fixture.registry([{ ...fixture.entries[0]!, root: fixture.bravo.path }]);
+    await alert(page, bindingError).waitFor();
+    await alert(page, bindingError).getByRole("button", { name: "重试" }).click();
+    await visible(page, mark.bravo);
+    await selectFile(files[0]);
+    await settleFrames(page);
+    expect(await positions()).toEqual([0, 0]);
+    expect(await focus()).toEqual([false, false]);
+  });
+}, 30_000);
+
+test("T08 restores narrow telemetry and cost table positions on same-binding revalidation", async () => {
+  await exercise("T08-restore-tables", async (s) => {
+    const { fixture, page, proxy } = s;
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.goto(proxy.origin + overviewHref);
+    await observedSource(page, "open", stream);
+    const active = page.locator(".telemetry-table-frame").filter({
+      has: page.locator(".telemetry-workspace-table"),
+    });
+    await active.waitFor();
+    await button(page, "归档账本").click();
+    const archived = page.locator(".telemetry-table-frame").filter({
+      has: page.getByRole("columnheader", { name: "历史取证", ...exact }),
+    });
+    await archived.waitFor();
+    const original = await active.evaluate((node) => {
+      node.scrollLeft = 70;
+      return node.scrollLeft;
+    });
+    expect(original).toBeGreaterThan(0);
+    await settleFrames(page);
+    await revalidateBinding(
+      s,
+      overview,
+      fixture.entries.filter((entry) => entry.id === alpha),
+      1,
+      () => active.waitFor({ state: "detached" }),
+    );
+    await active.waitFor();
+    await archived.waitFor();
+    await settleFrames(page);
+    expect(await active.evaluate((node) => node.scrollLeft)).toBe(original);
+
+    // The historical fixture may not contain cost buckets. Supply a legal synthetic bucket
+    // on the real cost endpoint to exercise its scrolling table independently of archive age.
+    proxy.rewrite(
+      api + "/cost?days=all",
+      rewrite<InstanceCost>((report) => {
+        report.by_model = { "Fixture cost model": null };
+      }),
+    );
+    await link(page, costHref).click();
+    await button(page, "全部").click();
+    const model = page.getByRole("region", { name: "按模型", ...exact });
+    await model.waitFor();
+    await model.focus();
+    const offset = await model.evaluate((node) => {
+      node.scrollLeft = 160;
+      return node.scrollLeft;
+    });
+    expect(offset).toBeGreaterThan(0);
+    expect(await model.evaluate((node) => document.activeElement === node)).toBe(true);
+    await settleFrames(page);
+    await revalidateBinding(s, overview, fixture.entries, 2, () => model.waitFor({ state: "detached" }));
+    await model.waitFor();
+    await settleFrames(page);
+    expect(await model.evaluate((node) => node.scrollLeft)).toBe(offset);
+    expect(await model.evaluate((node) => document.activeElement === node)).toBe(true);
+    expect(await button(page, "全部").getAttribute("aria-pressed")).toBe("true");
+  });
+}, 30_000);
+
 test("T08 restores native archive and nested workflow details only on their verified binding", async () => {
   await exercise(
     "T08-restore-details",
@@ -1251,6 +1405,44 @@ test("T08 restores the long patch position and focused browsing context on the s
       await patch.getByText(finalDiff).waitFor();
       expect(await button(page, "Unified").getAttribute("aria-pressed")).toBe("true");
       expect(await patch.evaluate((node) => node.scrollLeft)).toBe(0);
+    },
+    true,
+  );
+}, 30_000);
+
+test("T08 restores task attachment scroll position and focus after revalidation", async () => {
+  await exercise(
+    "T08-restore-attachments",
+    async (s) => {
+      const { fixture, page, proxy } = s;
+      seedBrowserGates(fixture.alpha);
+      await page.setViewportSize({ width: 375, height: 800 });
+      const workflow = taskPath(alpha, gatesTask) + "/workflow";
+      const href = taskHref(alpha, gatesTask);
+      await page.goto(proxy.origin + href + "?tab=artifacts");
+      await observedSource(page, "open", stream);
+      const attachments = page.getByRole("region", { name: "当前仓库版本", ...exact });
+      await attachments.waitFor();
+      await attachments.focus();
+      const offset = await attachments.evaluate((node) => {
+        node.scrollLeft = 200;
+        return node.scrollLeft;
+      });
+      expect(offset).toBeGreaterThan(0);
+      expect(await attachments.evaluate((node) => document.activeElement === node)).toBe(true);
+      await settleFrames(page);
+      await revalidateBinding(
+        s,
+        workflow,
+        fixture.entries.filter((entry) => entry.id === alpha),
+        1,
+        () => attachments.waitFor({ state: "detached" }),
+      );
+      await attachments.waitFor();
+      await settleFrames(page);
+      expect(await attachments.evaluate((node) => node.scrollLeft)).toBe(offset);
+      expect(await attachments.evaluate((node) => document.activeElement === node)).toBe(true);
+      expect(new URL(page.url()).searchParams.get("tab")).toBe("artifacts");
     },
     true,
   );
