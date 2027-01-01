@@ -1,0 +1,176 @@
+# 附录 A：CLI 速查与常见排障
+
+遇到故障，先定位入口、工作台和候选提交，再根据命令的响应判断问题属于参数、业务规则还是执行环境。自动化应分别保存退出状态、stdout 和脱敏后的 stderr。
+
+## 查看命令与参数
+
+```sh
+command -v forge
+forge --version
+forge --help
+forge ledger readiness --help
+forge verify --help
+```
+
+在套件源码根可用 `bun run forge --help` 查看本次 checkout 的命令树。Commander 在解析参数后才执行相应动作，正常帮助无需打开账本。定向验证的第一个 `--` 右侧属于被执行程序，例如右侧的 `--help` 可能真的启动子进程。
+
+进程入口将未处理异常写入 stderr 并以 1 退出。部分命令另有结构化结果，例如 `forge skill status --json` 查询成功时退出 0，但 `status: "conflict"` 表示存在冲突。安装遇到冲突则返回非零并保留现有内容。
+
+## 命令地图
+
+| 命令 | 用途 |
+| --- | --- |
+| `forge init <dir>` | 初始化工作台 |
+| `forge add-repo <repo-path>` | 登记现有 repo，可用 `--workbench <dir>` 指定工作台 |
+| `forge skill status --json` | 检查全局 Codex Skill |
+| `forge sync [dir]` | 更新受管资产，`--no-ui-register` 跳过自动登记 |
+| `forge doctor [dir] --json` | 检查配置、安装和账本 |
+| `forge instance list --json` | 查看实例配置项及来源 |
+| `forge instance contract <kind>` | 查看扩展契约 |
+| `forge instance show <kind> [id]` | 查询有效配置 |
+| `forge instance run <stage-id>` | 执行配置阶段 |
+| `forge apply [dir]` | 生成 repo 地图，`check` 验证锚点，`status` 查询地图 |
+| `forge rt list --json` | 查询运行时绑定，再按能力使用 `status`、`changes`、`logs`、`query`、`metrics` |
+| `forge ui list --json` | 查询本机注册表，`serve` 启动预览 |
+| `forge rex status --json` | 查询 Rex 集成状态 |
+| `forge git status --json` | 查看任务仓的 Git 状态 |
+| `forge git drift` | 分析版本漂移 |
+| `forge git sweep` | 预览仓清理，`--apply` 执行 |
+| `forge verify` | 运行验证；`--plan` 只读预演 |
+| `forge ledger` | 管理任务、规格、评审、证据与交付 |
+| `forge waiver` | 与 `ledger waiver` 共用命令逻辑，支持 create、list、revoke |
+| `forge ship evaluate` | 评估交付资格，`ship run` 执行交付 |
+| `forge dbcred <env>` | 按环境输出数据库凭据，默认只读，凭据输出禁止进入工单和日志 |
+| `forge cmdfmt` | 从 stdin 摘要命令 |
+| `forge guard`、`forge ledger-hook` | 工具检查与会话事件入口，排障应避免重放写事件 |
+
+运行时权限取决于适配器和目标端实际授予凭据的权限。实例扩展、地图和配置的定位方法见[工作台与配置](../03-control-plane/workbench-and-config.md)。
+
+## 交付显示证据缺口
+
+以下示例在目标工作台执行，令 `TASK` 为现有任务 ID，`REPO` 为登记仓名（根仓用 `.`）。
+
+```sh
+forge ledger readiness "$TASK" --json
+forge ledger readiness "$TASK" --repo "$REPO" --json
+forge ledger memory "$TASK" --json
+forge ledger review-plan "$TASK" --json
+```
+
+1. 查看 readiness 的 `ready`、`missing` 和 `bindings`。有缺口时命令退出 1，但 stdout 可包含完整报告。
+2. 对照 `freeze_seq`、`required_evidence` 和候选 SHA。memory 的 `freshness` 表示证据绑定情况，`fresh` 仍须结合 `status` 判断通过与否。分支近期前进时，重新确认版本。
+3. 查看 `verification_hints` 和 `advisories`。前者给出准备或隔离建议，后者可指出 diff 体积；二者独立于交付缺口。
+4. 已启用阶段的任务再查 `forge ledger phase status "$TASK" --json`。局部签收支持增量评审，但最终全量门槛要求执行 `forge verify --task "$TASK" --mode all`，省略 `--stage`。
+5. 补齐缺失的当前候选证据后重新查询整体 readiness；子任务待处置时须先解决，单仓查询仍可能显示这类缺口。
+
+完整模式修改承诺后，按[规格与冻结](../02-workflow/spec-and-freeze.md)重新确认并冻结。多仓任务用 `forge ledger amend "$TASK" --scope requirement --repo "$REPO" --reason "本次获准的原因"` 限定范围，允许重复 `--repo`，非法或未挂载的仓使整次修订失败，省略则影响全任务评审。迁移规格目录时在修订中声明 `--spec-dir <dir>`，并核对人工确认的目标和重冻目录。
+
+评审回执出现 `circuit_breaker.triggered: true` 时立即停止自动续修。仅在操作者明确授权后登记 `review-resume`，具体用法见 `forge ledger review-resume --help` 和[固定版本评审](../02-workflow/review-and-security.md)。
+
+## Guard 拒绝或报告 fail-closed
+
+```sh
+forge doctor . --json
+forge git status --json
+forge instance contract security --json
+forge instance show security default --json
+```
+
+保留脱敏拒绝理由、工具类型和工作目录，核对命令实际访问的仓、分支和授权范围。执行异常可在本机查看 `.workbench/ledger/hook-errors.log` 的 `[guard]` 记录，普通策略拒绝未必有异常日志。工具宿主读取判定内容，单看进程退出状态无法确认允许执行。
+
+若提交主题被拒绝，用 `forge instance show commit_policy default --json` 查询有效规则，再检查提交内容和 pathspec。涉及受保护分支、规格锁和生产目标时，按[受控交付与物理护栏](../02-workflow/delivery-and-guard.md)核对批准及目标。
+
+## 关账后出现归档警告
+
+```sh
+forge ledger show "$TASK" --json
+forge ledger cost --task "$TASK" --json
+```
+
+关账事务完成后才尝试自动归档，故出现警告时任务可能已是 `CLOSED`。归档 `summary.json` 中的 `partial` 表示数据不完整，`no_rollout` 表示找不到会话记录，费用为 `null` 时表示金额不可用。
+
+修复会话来源后，如获准替换归档，可用 `forge ledger archive "$TASK"` 重建并核对覆盖范围。`--no-trace` 会移除已有追踪，须符合本次留存要求。
+
+## Observatory 无法连接或显示旧状态
+
+```sh
+forge ui list --json
+forge ui status --json
+forge doctor . --json
+```
+
+第一条检查注册表，第二条查询 macOS LaunchAgent。若需要隔离服务问题，可在空闲端口执行 `forge ui serve --cwd . --port 4319`，访问 `http://127.0.0.1:4319/` 并在检查完成后停止前台进程。`forge ui open` 默认更新注册，但不会代为启动服务。
+
+页面可打开时，核对当前实例和任务，检查浏览器网络面板的 `/api/health`、`/api/events` 及当前层快照请求。服务存活、事件到达和快照刷新是不同条件。页面 doctor 只诊断配置和账本读取，遇到安装或受管文件漂移时还需工作台级 doctor。
+
+## 同步后仍用旧规则
+
+```sh
+forge instance show skill apply --json
+forge doctor . --json
+```
+
+核对源码、实际安装版本、生效 Skill 的来源及 `.workbench/kit-lock.json`。套件源码变化后，已有实例的受管副本仍可能是旧版本；私有覆写也可能改变有效正文。先确认定制归属，再按[自举维护](architecture-and-maintenance.md)和[工作台配置](../03-control-plane/workbench-and-config.md)执行同步。
+
+会话压缩后出现 `[STALE]` 时，用 `forge ledger memory "$TASK" --json` 核对 `relay.stale_reasons`、冻结和实时 HEAD。缺少本地约定时查询 doctor 的压缩预算诊断，再核对 `AGENTS.local.md` 标记对。参见[阶段、子任务与记忆](../02-workflow/phases-subtasks-memory.md)。
+
+## 验证依赖或固定夹具缺失
+
+```sh
+forge instance show verification default --json
+forge instance contract verification --json
+forge verify --task "$TASK" --repo "$REPO" --mode all --plan
+```
+
+1. 若缺少项目依赖，检查有效 `prepare` 和声明的动作输入。隔离验证按这些动作准备，空列表会直接执行阶段。
+2. 若缺少历史夹具，核对报错环境变量与固定摘要。在套件源码根用 `just fixtures-args` 补齐缓存，显式传入 `--fixture-env`。摘要不符时核对 Git 历史、锁文件及构建器，不修改历史常量。
+3. 遇到 `Missing verification file at selected commit or unreadable input`，核对动作的 `cwd`、`inputs` 和候选 SHA。遇到 `Forbidden verification paths (forbidden_paths)`，检查候选目录中的跟踪、未跟踪及忽略文件。
+4. 对照 `selected_stages`、`skipped_stages` 与 `when_globs`、`exclude_globs`、`depends_on`。不同 profile 有各自的计划和门槛。
+5. 检查回执中实际执行、继承和跳过计数。若阶段达到时限且日志显示零项业务失败，停止原样重试，由操作者结合日志裁决调整时限、排查环境或拆分测试。
+
+资源见证和回执复用条件见[因果验证与隔离执行](../02-workflow/causal-verification.md)。预演只用于核对输入与选择结果，不能充当通过回执。
+
+## Rex 归属不明
+
+```sh
+forge rex status --json
+forge rex pending --json
+forge rex sessions --json
+```
+
+检查 `in_rex`、`managed`、`ask_attemptable`、`ask_available` 和 `reason`。共享 daemon 下需区分终端前台进程、工作台及 Codex 会话归属，自动拒绝代表该次问答结束。无法证明唯一目标时，回到受支持的本地问答或主会话审批入口。
+
+设置 `FORGE_REX_ASK=off` 可以禁用原生问答能力探测。在 Codex 0.180+ 共享 daemon 下，单窗格需要独立启动时使用 `FORGE_REX_ASK=off codex --no-daemon`，详见 [Rex](../03-control-plane/rex.md)。
+
+## 共享分支发生漂移
+
+```sh
+forge git drift --repo "$REPO" --ours "$OURS" --target "$TARGET" --base "$BASE" --json
+forge git drift --repo "$REPO" --ours "$OURS" --target "$TARGET" --task "$TASK" --mode integrate --strict --json
+```
+
+将 `OURS`、`TARGET`、`BASE` 设为已核实的本地 Git 引用。默认 forward 模式要求 ours 为 target 的祖先；integrate 模式分析拥有共同祖先的分叉。分析需要本地历史和 Git 支持 `--attr-source` 及 `merge-tree --write-tree`。
+
+| 裁决 | 处理 |
+| --- | --- |
+| `benign_drift` | 核实证据仍有效 |
+| `overlap_needs_scoping` | 定界交叠路径的语义影响 |
+| `conflict_reverify` | 重验相关阶段 |
+| `not_ancestor` | 无法据此确认复用 |
+
+有效分析默认退出 0；`--strict` 只有 benign_drift 为 0，其余三档为 2。非法输入或分析失败退出 1。按[验证章](../02-workflow/causal-verification.md)核对候选回执，漂移结论本身不发布验证证据。
+
+## 清理已结束任务
+
+```sh
+forge git sweep --task "$TASK"
+forge ledger prune --heavy-runs --task "$TASK"
+```
+
+关账后的 `sweepable` 是候选清单，须重新预览。核对分支已合入、工作树归属、保护项和删除范围，确认后分别加 `--apply`。sweep 保留活跃任务、保护分支、未合 PR 和脏工作树；Git 标记为 prunable 的工作树及其分支也会跳过。
+
+heavy-runs 只选择 `CLOSED`、`CANCELLED`、`ABANDONED` 任务。重复 `--task` 可批量选择，任一 ID 无效或不在终态时整批拒绝；省略任务选择则预览所有终态任务。保留日志、报告、回执和轻量校验数据，完整检出或重型构建应放在 runs 之外的受管临时目录。
+
+默认 manual 触发器需要手工发起，清理保护登记报告及 `protect_globs` 指定的路径。显式选择目录可能清理其中未受保护的报告；预览和实际删除必须分别复核。`--active-caches` 则仅处理获配置授权的 OPEN 任务缓存，具体范围、触发器和门槛见[工作台配置](../03-control-plane/workbench-and-config.md)。
+
+检查清理结果的 `candidates`、`retained`、`deleted`、`failed`，其中字节统计为逻辑文件长度。退出非零时，部分其他候选可能已经删除；重新预览余项后再决定是否继续。
