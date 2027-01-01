@@ -590,7 +590,8 @@ async function imageIsolation(
     expect(await revoked.status()).toBe(200);
     await loadedImage(page, instanceImage);
     fixture.registry(fixture.entries.filter((entry) => entry.id !== "bravo"));
-    await text(page, "此工作台当前不可用").waitFor();
+    await page.getByRole("alert").first().waitFor();
+    expect(await page.locator(".file-preview").count()).toBe(0);
     expect(await preview(page).count()).toBe(0);
     await artifactGone(page, instanceImage);
     await revoked.release();
@@ -607,6 +608,9 @@ for (const theme of ["light", "dark"] as const) {
       test(`Chrome v${currentVersion} ${suite} · ${theme} ${width}px`, async () => {
         const fixture = browserFixture(build.dist, { localGit: suite === "B01–B02, S05" });
         const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: theme });
+        await context.addInitScript((value) => {
+          if (location.protocol === "http:") localStorage.setItem("forge-ui-theme", value);
+        }, theme);
         const page = await context.newPage();
         page.setDefaultTimeout(7000);
         const traffic = observeBrowser(page);

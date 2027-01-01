@@ -34,6 +34,7 @@ type Scope = {
   deferred: Notice[];
 };
 type LedgerWatch = {
+  bound: BoundInstance;
   scopes: Set<Scope>;
   watcher: ReturnType<typeof watchLedger>;
   health?: Notice;
@@ -80,8 +81,25 @@ export function createSseHub(
     const signature = JSON.stringify(instances);
     if (closed || signature === currentRegistry) return;
     currentRegistry = signature;
+    const registered = new Map((instances ?? []).map((bound) => [bound.instance.id, bound]));
+    const global = scopes.get("");
+    if (global) {
+      global.buffer.length = 0;
+      global.deferred.length = 0;
+    }
+    for (const [id, ledger] of ledgers) {
+      const next = registered.get(id);
+      if (next?.revision === ledger.bound.revision) continue;
+      ledger.watcher.close();
+      ledgers.delete(id);
+      if (global && next?.binding === ledger.bound.binding && next.database !== ledger.bound.database)
+        record(global, {
+          event: "instance.health",
+          data: { instance_id: id, available: false, reason: "ledger_unavailable" },
+        });
+    }
     for (const scope of scopes.values()) {
-      const bound = instances?.find(({ instance }) => instance.id === scope.instance?.id);
+      const bound = scope.instance ? registered.get(scope.instance.id) : undefined;
       const databaseChanged =
         !!scope.bound &&
         !!bound &&
@@ -104,6 +122,8 @@ export function createSseHub(
         for (const client of scope.clients) client.close();
       } else scope.bound = bound;
     }
+    if (global) for (const bound of registered.values()) attachLedger(bound, global);
+    for (const scope of scopes.values()) if (scope.bound) attachLedger(scope.bound, scope);
   }
 
   function scanRegistry() {
@@ -153,8 +173,9 @@ export function createSseHub(
     }
   }
 
-  /** Share M1 ledger signals between the instance stream and all subscribed task streams. */
-  function attachLedger(instance: Instance, scope: Scope): LedgerWatch {
+  /** Share one bound ledger observer across global, instance and task streams. */
+  function attachLedger(bound: BoundInstance, scope: Scope): LedgerWatch {
+    const { instance } = bound;
     const existing = ledgers.get(instance.id);
     if (existing) {
       existing.scopes.add(scope);
@@ -165,8 +186,14 @@ export function createSseHub(
       instance.id,
       instance.root,
       () => {
-        const current = subscribers.values().next().value;
-        return current !== undefined && stillBound(current);
+        if (ledgers.get(instance.id) !== ledger) return false;
+        try {
+          bindings.verify(bound);
+          return ledgers.get(instance.id) === ledger;
+        } catch {
+          void refreshRegistry().catch(() => {});
+          return false;
+        }
       },
       (notice) => {
         if (notice.event === "instance.health") ledger.health = notice;
@@ -177,28 +204,33 @@ export function createSseHub(
         for (const subscriber of subscribers) void subscriber.sessions?.refresh();
       },
       (params) => {
-        const current = subscribers.values().next().value;
-        if (!current?.bound) throw notFound("The instance is not registered.");
-        return model.run(current.bound, "notices", params);
+        return model.run(bound, "notices", params);
       },
     );
-    const ledger: LedgerWatch = { scopes: subscribers, watcher };
+    const ledger: LedgerWatch = { bound, scopes: subscribers, watcher };
     ledgers.set(instance.id, ledger);
     ledger.ready = watcher.start().finally(() => {
       ledger.ready = undefined;
+      if (ledgers.get(instance.id) !== ledger || !ledger.health) return;
+      for (const subscriber of subscribers) {
+        if (!subscriber.initialized) continue;
+        record(subscriber, ledger.health);
+        record(subscriber, {
+          event: "snapshot.required",
+          data: { instance_id: instance.id, reason: "ledger_reopened" },
+        });
+      }
     });
     return ledger;
   }
 
   function detachLedger(scope: Scope) {
-    if (!scope.instance) return;
-    const id = scope.instance.id;
-    const ledger = ledgers.get(id);
-    if (!ledger) return;
-    ledger.scopes.delete(scope);
-    if (ledger.scopes.size) return;
-    ledger.watcher.close();
-    ledgers.delete(id);
+    for (const [id, ledger] of ledgers) {
+      ledger.scopes.delete(scope);
+      if (ledger.scopes.size) continue;
+      ledger.watcher.close();
+      ledgers.delete(id);
+    }
   }
 
   function resume(scope: Scope, lastId: string | null, connectedSeq: number, client: Client) {
@@ -240,8 +272,9 @@ export function createSseHub(
     watchRegistry();
     let instance: Instance | null = null;
     let bound: BoundInstance | undefined;
+    let instances: BoundInstance[];
     try {
-      const instances = scanRegistry();
+      instances = scanRegistry();
       if (instanceId !== null) {
         bound = instances.find((entry) => entry.instance.id === instanceId);
         instance = bound?.instance ?? null;
@@ -337,15 +370,13 @@ export function createSseHub(
           client.close();
           return;
         }
-        const ledger = instance
-          ? first
-            ? attachLedger(instance, subscribed)
-            : ledgers.get(instance.id)
-          : undefined;
+        const observed = (bound ? [bound] : instances).map((entry) => attachLedger(entry, subscribed));
+        const pending = observed.flatMap(({ ready }) => (ready ? [ready] : []));
+        const ledgerReady = pending.length ? Promise.all(pending) : undefined;
         if (first) {
           const sessionReady = subscribed.sessions?.refresh();
-          if (ledger?.ready || sessionReady)
-            subscribed.ready = Promise.all([ledger?.ready, sessionReady]).then(() => {});
+          if (ledgerReady || sessionReady)
+            subscribed.ready = Promise.all([ledgerReady, sessionReady]).then(() => {});
         }
         // A reconnect must observe current session ownership before buffered activity is replayed.
         const reconciliation = !first && lastId !== null ? subscribed.sessions?.refresh(true) : undefined;
@@ -362,7 +393,7 @@ export function createSseHub(
           client.send(connected);
           opening.resolve();
         };
-        if (ledger?.ready) void ledger.ready.then(open, client.close);
+        if (ledgerReady) void ledgerReady.then(open, client.close);
         else open();
         const ready = () => {
           if (ended || !stillBound(subscribed)) {
@@ -373,9 +404,9 @@ export function createSseHub(
           const initial = !subscribed.initialized;
           subscribed.initialized = true;
           resume(subscribed, lastId, connectedSeq, client);
-          if (!ended && initial && subscribed.instance) {
-            const health = ledgers.get(subscribed.instance.id)?.health;
-            if (health) record(subscribed, health);
+          if (!ended && initial) {
+            for (const ledger of ledgers.values())
+              if (ledger.scopes.has(subscribed) && ledger.health) record(subscribed, ledger.health);
           }
           if (!ended && initial)
             for (const notice of subscribed.deferred.splice(0)) record(subscribed, notice);
@@ -412,6 +443,13 @@ export function createSseHub(
       }
     },
     revoke(instanceId: string) {
+      const global = scopes.get("");
+      if (global) {
+        global.buffer.length = 0;
+        global.deferred.length = 0;
+        record(global, { event: "registry.updated", data: {} });
+      }
+      void refreshRegistry().catch(() => {});
       for (const scope of scopes.values()) {
         if (scope.instance?.id !== instanceId) continue;
         record(scope, { event: "registry.updated", data: {} }, true);

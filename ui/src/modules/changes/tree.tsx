@@ -1,4 +1,4 @@
-import { useMemo } from "preact/hooks";
+import { useMemo } from "react";
 import type { ArtifactNode, ChangedFile } from "../../contracts";
 import { type FileSelection, FileTree } from "../../shared/file-tree";
 
@@ -41,11 +41,11 @@ const statusNames: Record<ChangedFile["status"], string> = {
 /** Render recorded counts verbatim, including a dash for unknown values. */
 export function ChangeCounts({ added, deleted }: Pick<ChangedFile, "added" | "deleted">) {
   return (
-    <span class="change-counts mono">
-      <span class="change-added" aria-label={added == null ? "新增行数未知" : `新增 ${added} 行`}>
+    <span className="change-counts mono">
+      <span className="change-added" aria-label={added == null ? "新增行数未知" : `新增 ${added} 行`}>
         {added == null ? "—" : `+${added}`}
       </span>
-      <span class="change-deleted" aria-label={deleted == null ? "删除行数未知" : `删除 ${deleted} 行`}>
+      <span className="change-deleted" aria-label={deleted == null ? "删除行数未知" : `删除 ${deleted} 行`}>
         {deleted == null ? "—" : `−${deleted}`}
       </span>
     </span>
@@ -55,20 +55,20 @@ export function ChangeCounts({ added, deleted }: Pick<ChangedFile, "added" | "de
 function FileMarks({ file }: { file: ChangedFile }) {
   return (
     <>
-      <span class="change-status mono" data-status={file.status} title={statusNames[file.status]}>
+      <span className="change-status mono" data-status={file.status} title={statusNames[file.status]}>
         {file.status}
       </span>
       {file.locked_test && (
-        <span class="change-mark" title="锁定测试">
+        <span className="change-mark" title="锁定测试">
           锁测
         </span>
       )}
       {file.restricted_path && (
-        <span class="change-mark" title="快轨禁区">
+        <span className="change-mark" title="快轨禁区">
           禁区
         </span>
       )}
-      {file.binary && <span class="change-binary">二进制</span>}
+      {file.binary && <span className="change-binary">二进制</span>}
     </>
   );
 }
@@ -103,9 +103,9 @@ export function ChangedFileTree({
       renderFile={(node) => {
         const file = byPath.get(node.path);
         return file ? (
-          <span class="change-file-entry">
-            <span class="change-file-name mono">{node.name}</span>
-            <span class="change-file-meta">
+          <span className="change-file-entry">
+            <span className="change-file-name mono">{node.name}</span>
+            <span className="change-file-meta">
               <FileMarks file={file} />
               <ChangeCounts added={file.added} deleted={file.deleted} />
             </span>

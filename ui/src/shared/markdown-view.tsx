@@ -1,5 +1,6 @@
-import type { ComponentChildren } from "preact";
-import { useMemo } from "preact/hooks";
+import { InteractionPre, InteractionRegion } from "../interaction-state";
+import type { ReactNode } from "react";
+import { useMemo } from "react";
 import {
   markdownDepthLimit,
   type MarkdownNode,
@@ -114,80 +115,102 @@ function validMarkdown(value: unknown): value is MarkdownNode[] {
   return children(value, "block", 1);
 }
 
-function renderChildren(nodes: MarkdownNode[]): ComponentChildren {
-  return nodes.map(renderNode);
+function renderChildren(nodes: MarkdownNode[], identity: string): ReactNode {
+  const occurrences = new Map<string, number>();
+  return nodes.map((node, index) => {
+    if (typeof node !== "string" && (node[0] === "pre" || node[0] === "table")) {
+      // Fingerprint the block without retaining evidence text in interaction state.
+      const encoded = JSON.stringify(node);
+      let hash = 2166136261;
+      for (let offset = 0; offset < encoded.length; offset++)
+        hash = Math.imul(hash ^ encoded.charCodeAt(offset), 16777619);
+      const fingerprint = `${node[0]}:${encoded.length}:${hash >>> 0}`;
+      const occurrence = occurrences.get(fingerprint) ?? 0;
+      occurrences.set(fingerprint, occurrence + 1);
+      return renderNode(node, `${fingerprint}:${occurrence}`, identity);
+    }
+    return renderNode(node, index, identity);
+  });
 }
 
 /** Render validated nodes with fixed elements, interaction attributes and scroll regions. */
-function renderNode(node: MarkdownNode, key: number): ComponentChildren {
+function renderNode(node: MarkdownNode, key: number | string, parent: string): ReactNode {
   if (typeof node === "string") return node;
+  const identity = `${parent}/${key}:${node[0]}`;
   switch (node[0]) {
     case "p":
-      return <p key={key}>{renderChildren(node[1])}</p>;
+      return <p key={key}>{renderChildren(node[1], identity)}</p>;
     case "em":
-      return <em key={key}>{renderChildren(node[1])}</em>;
+      return <em key={key}>{renderChildren(node[1], identity)}</em>;
     case "strong":
-      return <strong key={key}>{renderChildren(node[1])}</strong>;
+      return <strong key={key}>{renderChildren(node[1], identity)}</strong>;
     case "del":
-      return <del key={key}>{renderChildren(node[1])}</del>;
+      return <del key={key}>{renderChildren(node[1], identity)}</del>;
     case "blockquote":
-      return <blockquote key={key}>{renderChildren(node[1])}</blockquote>;
+      return <blockquote key={key}>{renderChildren(node[1], identity)}</blockquote>;
     case "ul":
-      return <ul key={key}>{renderChildren(node[1])}</ul>;
+      return <ul key={key}>{renderChildren(node[1], identity)}</ul>;
     case "thead":
-      return <thead key={key}>{renderChildren(node[1])}</thead>;
+      return <thead key={key}>{renderChildren(node[1], identity)}</thead>;
     case "tbody":
-      return <tbody key={key}>{renderChildren(node[1])}</tbody>;
+      return <tbody key={key}>{renderChildren(node[1], identity)}</tbody>;
     case "tr":
-      return <tr key={key}>{renderChildren(node[1])}</tr>;
+      return <tr key={key}>{renderChildren(node[1], identity)}</tr>;
     case "table":
       return (
-        <div key={key} class="markdown-table-scroll" tabIndex={0} role="region" aria-label="Markdown 表格">
-          <table>{renderChildren(node[1])}</table>
-        </div>
+        <InteractionRegion
+          key={key}
+          stateKey={identity}
+          className="markdown-table-scroll"
+          tabIndex={0}
+          role="region"
+          aria-label="Markdown 表格"
+        >
+          <table>{renderChildren(node[1], identity)}</table>
+        </InteractionRegion>
       );
     case "h": {
       const Heading = headings[node[1] - 1];
-      return <Heading key={key}>{renderChildren(node[2])}</Heading>;
+      return <Heading key={key}>{renderChildren(node[2], identity)}</Heading>;
     }
     case "ol":
       return (
         <ol key={key} start={node[1]}>
-          {renderChildren(node[2])}
+          {renderChildren(node[2], identity)}
         </ol>
       );
     case "li":
       return (
-        <li key={key} class={node[1] !== null ? "markdown-task" : undefined}>
+        <li key={key} className={node[1] !== null ? "markdown-task" : undefined}>
           {node[1] !== null && <input type="checkbox" checked={node[1]} disabled />}
-          {renderChildren(node[2])}
+          {renderChildren(node[2], identity)}
         </li>
       );
     case "th":
       return (
         <th key={key} scope="col" style={{ textAlign: node[1] ?? undefined }}>
-          {renderChildren(node[2])}
+          {renderChildren(node[2], identity)}
         </th>
       );
     case "td":
       return (
         <td key={key} style={{ textAlign: node[1] ?? undefined }}>
-          {renderChildren(node[2])}
+          {renderChildren(node[2], identity)}
         </td>
       );
     case "a":
       return (
         <a key={key} href={safeHref(node[1])} target="_blank" rel="noopener noreferrer">
-          {renderChildren(node[2])}
+          {renderChildren(node[2], identity)}
         </a>
       );
     case "code":
       return <code key={key}>{node[1]}</code>;
     case "pre":
       return (
-        <pre key={key} tabIndex={0} role="region" aria-label="代码块">
+        <InteractionPre key={key} stateKey={identity} tabIndex={0} role="region" aria-label="代码块">
           <code>{node[1]}</code>
-        </pre>
+        </InteractionPre>
       );
     case "hr":
       return <hr key={key} />;
@@ -199,20 +222,24 @@ function renderNode(node: MarkdownNode, key: number): ComponentChildren {
 /** Display trusted projections as VNodes, with the same source as the fallback for missing or invalid data. */
 export function MarkdownView({
   text,
+  evidenceKey = "markdown",
   markdown,
   mode = "rendered",
 }: {
   text: string;
+  evidenceKey?: string;
   markdown?: unknown;
   mode?: "rendered" | "source";
 }) {
   const content = useMemo(
-    () => (mode === "rendered" && validMarkdown(markdown) ? renderChildren(markdown) : text),
-    [markdown, mode, text],
+    () => (mode === "rendered" && validMarkdown(markdown) ? renderChildren(markdown, evidenceKey) : text),
+    [evidenceKey, markdown, mode, text],
   );
   return mode === "source" ? (
-    <pre class="data-block">{text}</pre>
+    <InteractionPre stateKey={`${evidenceKey}/source`} className="data-block">
+      {text}
+    </InteractionPre>
   ) : (
-    <div class="markdown-view">{content}</div>
+    <div className="markdown-view">{content}</div>
   );
 }

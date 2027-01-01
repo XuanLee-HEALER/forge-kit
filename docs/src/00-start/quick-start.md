@@ -22,7 +22,7 @@ bun run forge add-repo "$workspace" --workbench "$workspace"
 bun run forge ui serve --cwd "$workspace"
 ```
 
-打开 [本机 Observatory](http://127.0.0.1:4318/)。新实例可以没有任务。
+打开 [本机 Observatory](http://127.0.0.1:4318/)。根路径展示所有登记工作台及活动任务；点击实例进入工作台健康、待办与任务树，点击任务进入五节点工作流。新实例可以没有任务。归档、配置详情和具体证据在展开时读取。顶栏可切换亮暗主题，使用 Cmd+K 快速跳转。
 完整发行包在 `dist/docs/` 提供设计与架构档案，启动服务后点击顶栏「文档」或打开
 [本机文档](http://127.0.0.1:4318/docs/)，即可离线浏览。运行时只需发行包中的编译产物。
 服务在前台运行，按 Ctrl+C 停止。服务只绑定 loopback，接口没有逐用户鉴权，请勿转发端口。

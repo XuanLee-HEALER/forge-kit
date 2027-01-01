@@ -20,10 +20,12 @@ export const string = (value: unknown) => (typeof value === "string" ? value : n
 export const integer = (value: unknown) =>
   typeof value === "number" && Number.isSafeInteger(value) ? value : null;
 
-type Verification = ReturnType<typeof evidenceHistory>["verification"];
+type Evidence = ReturnType<typeof evidenceHistory>;
+type Verification = Evidence["verification"];
 
 /** Group validated historical stage outcomes by original verification receipt, preserving failed rounds. */
-export function workflowVerification(events: EventRecord[], verification: Verification) {
+export function workflowVerification(events: EventRecord[], { verification, milestones }: Evidence) {
+  const summaries = new Map(milestones.map(({ seq, summary }) => [seq, summary]));
   const bySeq = new Map<number, Verification>();
   for (const row of verification) {
     const group = bySeq.get(row.seq);
@@ -45,6 +47,7 @@ export function workflowVerification(events: EventRecord[], verification: Verifi
     const actual = Array.isArray(meta.stages) ? meta.stages.map(object) : [];
     for (const row of bySeq.get(event.seq) ?? []) {
       const execution = actual.find((item) => item.stage === row.stage);
+      const fact = object(row);
       if (
         row.status === "skipped" ||
         row.status === "narrowed" ||
@@ -52,35 +55,42 @@ export function workflowVerification(events: EventRecord[], verification: Verifi
           Array.isArray(meta.narrowed_stages) &&
           meta.narrowed_stages.some((item) => item?.id === row.stage))
       ) {
-        selection.push({ stage: row.stage, status: row.status, reason: row.summary });
+        selection.push({
+          stage: row.stage,
+          status: row.status,
+          reason: row.summary,
+          duration_ms: integer(fact.duration_ms),
+          prior_pass_seq: integer(fact.prior_pass_seq),
+          prior_pass_sha: string(fact.prior_pass_sha),
+        });
         continue;
       }
       if (!execution && row.status !== "blocked") continue;
-      const fact = object(row);
-      const known = ["pass", "fail", "reused", "waived", "blocked"].includes(row.status);
-      const status = !known
-        ? null
-        : row.status === "pass" && fact.flaky_recovered === true
+      const status =
+        row.status === "pass" && fact.flaky_recovered === true
           ? "retried"
           : row.status === "fail" &&
               execution &&
               integer(execution.exit_code) === null &&
               !execution.termination
-            ? null
+            ? "unverifiable"
             : row.status;
       stages.push({
         stage: row.stage,
         status,
         reason:
-          status === null
-            ? "Verification stage evidence could not be validated."
-            : row.status === "blocked"
-              ? row.summary
-              : null,
+          status === "unverifiable" ? "Verification stage evidence could not be validated." : row.summary,
         duration_ms: integer(fact.duration_ms),
         attempts: integer(fact.attempts),
         flaky_recovered: typeof fact.flaky_recovered === "boolean" ? fact.flaky_recovered : null,
         reused_from_sha: string(fact.reused_from_sha),
+        reused_from_seq: integer(fact.reused_from_seq),
+        blocked_by:
+          Array.isArray(fact.blocked_by) && fact.blocked_by.every((item) => typeof item === "string")
+            ? fact.blocked_by
+            : null,
+        waiver_id: string(fact.waiver_id),
+        exit_code: integer(fact.exit_code),
         non_inherited_reason: string(fact.non_inherited_reason),
         non_inherited_detail: string(fact.non_inherited_detail),
         verification_scope: scope,
@@ -95,6 +105,7 @@ export function workflowVerification(events: EventRecord[], verification: Verifi
       seq: event.seq,
       ts: event.ts,
       status: string(payload.status),
+      summary: summaries.get(event.seq) ?? null,
       verification_scope: scope,
       verification_profile: profile,
       stages,

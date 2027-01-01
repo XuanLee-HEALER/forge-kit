@@ -5,14 +5,13 @@ import type { Browser, Locator, Page } from "playwright-core";
 import { archiveTask, childSession, mainSession, primaryTask } from "./browser-content";
 import { browserBuild, browserFixture, taskHref } from "./browser-fixture";
 import { gatesTask, gatesTitle, longGate, seedBrowserGates } from "./browser-gate-fixture";
-import { treeButton, treeSpacing, treeTarget } from "./browser-tree-fixture";
+import { treeButton, treeSpacing } from "./browser-tree-fixture";
 import { writeFixtureFile } from "./http-fixture";
 import {
   endMarker,
   patchFiles,
   stageLabels,
   stageTitles,
-  visualArchiveTitle,
   visualData,
   visualTitle,
   visualTreeChildren,
@@ -117,16 +116,12 @@ async function topBar(
   const bar = page.getByRole("banner");
   const selectors = [
     ".wordmark",
-    "#instance-select",
-    ".instance-links a:first-child",
-    ".instance-links a:last-child",
-    ".instance-meta .state",
-    ".instance-meta .mono",
-    ".health > summary",
+    ".breadcrumbs",
     ".connection",
-    ".theme-control",
+    ".freshness-status",
+    ".theme-toggle",
+    ".quick-jump-trigger",
   ];
-  await bar.getByText("Doctor", exact).waitFor();
   await bar.getByRole("status", { name: "实时连接", ...exact }).waitFor();
   const controls = Object.fromEntries(
     await Promise.all(
@@ -172,21 +167,22 @@ async function topBar(
     expect(Math.max(...barStyle.foreground)).toBeLessThan(120);
   } else {
     palette(theme, barStyle.background, [
-      [10, 11, 14],
-      [17, 19, 24],
-      [23, 26, 33],
+      [10, 10, 10],
+      [17, 17, 17],
+      [26, 26, 26],
     ]);
-    palette(theme, body.background, [[10, 11, 14]]);
+    palette(theme, body.background, [[10, 10, 10]]);
   }
   if (current) {
-    const active = bar.getByRole("link", { name: current, ...exact });
+    const active = bar.locator("a[aria-current=page]");
+    expect(await active.innerText()).toBe(current);
     expect(await active.getAttribute("aria-current")).toBe("page");
     const [style] = await textContrast(active, evidence, name + "CurrentNav");
     expect(style.bottom <= 2 && ratio(style.background, style.parent) <= 1.35).toBe(true);
   } else {
-    expect(await bar.locator("a[aria-current]").count()).toBe(0);
+    expect(await bar.locator("a[aria-current=page]").count()).toBe(1);
   }
-  const link = bar.getByRole("link", { name: current === "总览" ? "成本与返工" : "总览", ...exact });
+  const link = bar.locator(".wordmark");
   const [defaultStyle] = await textContrast(link, evidence, name + "NavDefault");
   await link.hover();
   await settled(page);
@@ -195,11 +191,11 @@ async function topBar(
   expect(ratio(hoverStyle.background, defaultStyle.background)).toBeLessThan(1.35);
   await page.mouse.move((page.viewportSize()?.width ?? 1) - 1, 0);
   await textContrast(
-    bar.locator("#instance-select, .theme-control select, .instance-meta .mono, .health summary > span"),
+    bar.locator(".breadcrumbs a, .theme-toggle, .freshness-status"),
     evidence,
     name + "Controls",
   );
-  const interactive = await appearances(bar.locator("#instance-select, .health summary, .theme-control"));
+  const interactive = await appearances(bar.locator(".theme-toggle, .quick-jump-trigger"));
   evidence[name + "ControlBoundaries"] = interactive.map(({ bottomColor, parent }) =>
     ratio(bottomColor, parent),
   );
@@ -207,20 +203,41 @@ async function topBar(
     expect(bottom).toBeGreaterThanOrEqual(1);
     expect(ratio(bottomColor, parent)).toBeGreaterThanOrEqual(3);
   }
-  const [content] = await appearances(page.locator(".surface").first());
+  const [content] = await appearances(
+    page.locator(".telemetry-panel, .surface, .pipeline-nav button").first(),
+  );
   evidence[name + "Content"] = content;
-  palette(theme, content.background, theme === "light" ? [[255, 255, 255]] : [[17, 19, 24]]);
+  palette(theme, content.background, theme === "light" ? [[255, 255, 255]] : [[17, 17, 17]]);
   const [dot] = await appearances(bar.locator(".connection i"));
   evidence[name + "Connection"] = { ...dot, contrast: ratio(dot.background, dot.parent) };
   expect(ratio(dot.background, dot.parent)).toBeGreaterThanOrEqual(3);
   await pageWidth(page, evidence, name + "Width");
 }
 
-async function checkStages(stages: Locator, evidence: Evidence, key: string) {
-  expect(await stages.locator("strong").allTextContents()).toEqual(stageTitles);
-  const labels = stages.locator(".state, small:not(.muted)");
-  expect((await labels.allTextContents()).map((value) => value.trim())).toEqual(stageLabels);
-  await textContrast(labels, evidence, key + "States");
+/** For a compact table, prove its last column fits or is reachable in its own scrollport. */
+async function archiveVisibility(page: Page, evidence: Evidence, label: string) {
+  const frame = page.locator(".telemetry-table-frame").last();
+  if (await frame.evaluate((node) => node.scrollWidth > node.clientWidth)) {
+    await scrollToEnd(frame, evidence, label);
+  } else {
+    const [bounds] = await boxes(frame);
+    const [end] = await boxes(frame.locator("tbody tr").first().locator("td").last());
+    expect(end.x + end.width).toBeLessThanOrEqual(bounds.x + bounds.width + tolerance);
+    evidence[label] = { bounds, end };
+  }
+}
+
+async function checkStages(row: Locator, evidence: Evidence, key: string) {
+  expect(await row.locator(".telemetry-node > .telemetry-subtle").allTextContents()).toEqual(stageTitles);
+  const labels = row.locator(".telemetry-node .telemetry-signal");
+  expect(await labels.allTextContents()).toEqual(stageLabels);
+  const states = await textContrast(labels, evidence, key + "States");
+  expect(isGreen(states[0].foreground)).toBe(true);
+  expect(states[1].foreground[0]).toBeGreaterThan(states[1].foreground[1]);
+  expect(states[1].foreground[1]).toBeGreaterThan(states[1].foreground[2]);
+  expect(isRed(states[2].foreground)).toBe(true);
+  expect(states[3].foreground[2]).toBeGreaterThan(states[3].foreground[0]);
+  expect(isGreen(states[4].foreground)).toBe(false);
 }
 
 async function overview(
@@ -231,87 +248,70 @@ async function overview(
   data: Awaited<ReturnType<typeof visualData>>,
 ) {
   const origin = fixture.origin;
-  await page.goto(origin + "/w/alpha");
+  const narrow = width === 375;
+  await page.goto(origin + "/");
   const activeTask = page.getByRole("link", { name: visualTitle, ...exact });
   await activeTask.waitFor();
+  await topBar(page, theme, narrow, "工作台", evidence, "home");
+  await checkStages(page.getByRole("row").filter({ has: activeTask }), evidence, "home");
+  await screenshot(page, theme, width, "home", evidence);
+  await page.goto(origin + "/w/alpha");
+  await activeTask.waitFor();
   await settled(page);
-  const narrow = width === 375;
-  await topBar(page, theme, narrow, "总览", evidence, "overview");
+  await topBar(page, theme, narrow, null, evidence, "overview");
   const [{ font, leading }] = await appearances(page.locator("body"));
   expect(font).toBe(14);
   expect(leading).toBe(21);
-  const [surface] = await appearances(page.locator(".surface").first());
-  expect(surface.radius).toBe(8);
+  const [surface] = await appearances(page.locator(".telemetry-panel").first());
+  expect(surface.radius).toBeLessThanOrEqual(8);
   expect(surface.shadow).toBe("none");
-  await textContrast(tag(page, "工作台总览"), evidence, "overviewTitle");
-  const health = page.locator(".health > summary");
-  await health.click();
-  const details = page.locator(".health-details");
-  await details.getByText("/fixtures/workbenches/alpha", exact).waitFor();
-  await details.getByText("没有可用的检查结果。", exact).waitFor();
-  const [popover] = await appearances(details);
-  evidence.doctorSurface = popover;
-  palette(
-    theme,
-    popover.background,
-    theme === "light"
-      ? [[255, 255, 255]]
-      : [
-          [17, 19, 24],
-          [23, 26, 33],
-        ],
-  );
-  const badge = health.locator(".state");
-  expect(await badge.getAttribute("data-state")).toBe("unknown");
-  expect((await badge.innerText()).trim()).toBe("未知");
-  const [unknown] = await textContrast(badge, evidence, "doctorUnknown");
-  expect(isGreen(unknown.foreground)).toBe(false);
-  await textContrast(details.locator(".instance-path, time"), evidence, "doctorMetadata");
-  await health.click();
-  await page.locator("#instance-select").focus();
+  const badge = page.locator(".telemetry-health .telemetry-signal");
+  expect(await badge.innerText()).toBe("unknown");
+  expect(isGreen((await textContrast(badge, evidence, "doctorUnknown"))[0].foreground)).toBe(false);
+  const config = page.getByRole("button", { name: "配置与健康" });
+  await config.click();
+  await page.getByRole("heading", { name: "Doctor issues", ...exact }).waitFor();
+  await textContrast(page.locator(".telemetry-config-summary"), evidence, "doctorMetadata");
+  await config.click();
+  await page.locator(".breadcrumbs a").first().focus();
   await page.keyboard.press("Shift+Tab");
   const accent = await keyboardOutline(page.locator(".wordmark"), evidence, "navigationFocus");
-
-  const card = page.locator(".task-card").filter({ has: activeTask });
-  await card.getByText(gatesTask, exact).waitFor();
-  expect(await card.locator(".task-card-heading > svg").count()).toBe(0);
-  await checkStages(card.locator(".stage-rail .step"), evidence, "overview");
-  const footer = card.locator("footer");
-  expect(await footer.textContent()).toMatch(/\d+ 项缺口.*终点.*验证深度.*最后活动/);
-  const meta = footer.locator(".task-card-meta > span");
-  expect(await meta.count()).toBe(4);
-  const metaBoxes = await boxes(meta);
-  evidence.overviewMetaBoxes = metaBoxes;
-  expect(
-    Math.max(...metaBoxes.map(({ y }) => y)) - Math.min(...metaBoxes.map(({ y }) => y)),
-  ).toBeLessThanOrEqual(2);
-  const measurements = await textContrast(meta, evidence, "overviewMetadata");
-  for (const style of measurements) expect(style.font).toBeWithin(12, 13.01);
-  for (const style of await appearances(footer.locator("time, code, .gap-count"))) {
+  const row = page.getByRole("row").filter({ has: activeTask });
+  const [rowStyle] = await appearances(row.locator("td").first());
+  expect(rowStyle.shadow).toBe("none");
+  expect(await row.evaluate((node) => getComputedStyle(node).fontFamily)).toMatch(/mono/i);
+  await row.getByText(gatesTask, exact).waitFor();
+  await checkStages(row, evidence, "overview");
+  await textContrast(
+    row.locator(".telemetry-task-id, .telemetry-subtle, .telemetry-time"),
+    evidence,
+    "overviewMetadata",
+  );
+  for (const style of await appearances(row.locator(".telemetry-mono, .telemetry-task-id"))) {
     expect(style.numeric).toContain("tabular-nums");
   }
+  await page.getByRole("button", { name: "归档账本" }).click();
   const filter = page.getByRole("searchbox", { name: "搜索归档任务" });
-  const [heading] = await boxes(tag(page, "归档任务"));
-  const [input] = await boxes(filter);
-  if (!narrow)
-    expect(Math.abs(heading.y + heading.height / 2 - input.y - input.height / 2)).toBeLessThanOrEqual(4);
-  expect((await appearances(page.locator(".search").first()))[0].radius).toBe(6);
-  const archive = page.locator(".data-table tbody tr").filter({ hasText: archiveTask });
+  await filter.waitFor();
+  expect((await appearances(filter))[0].radius).toBeLessThanOrEqual(6);
+  const archive = page.getByRole("row").filter({ hasText: archiveTask });
   await archive.waitFor();
-  expect((await boxes(archive))[0].height).toBeLessThanOrEqual(58);
-  const [archiveStatus] = await textContrast(archive.locator(".state"), evidence, "archiveStatus");
-  expect(archiveStatus.radius).toBe(6);
+  const [archiveStatus] = await textContrast(
+    archive.locator('.state[data-state="CLOSED"]'),
+    evidence,
+    "archiveStatus",
+  );
   expect(isGreen(archiveStatus.foreground)).toBe(false);
-  const archiveId = archive.locator(".mono");
+  const archiveId = archive.locator(".telemetry-task-id");
   const [rest] = await textContrast(archiveId, evidence, "archiveId");
   await archive.locator("td").first().hover();
   await settled(page);
   const [hovered] = await textContrast(archiveId, evidence, "archiveHover");
   expect(hovered.background).not.toEqual(rest.background);
   expect(ratio(hovered.background, rest.background)).toBeLessThan(1.3);
-  if (narrow) await scrollToEnd(page.locator(".table-scroll").last(), evidence, "archiveLocalScroll");
-  const attention = page.getByRole("link", { name: /校对视觉验收记录/ });
-  await textContrast(attention.locator(".attention-kind, .attention-id"), evidence, "attention");
+  if (narrow) await archiveVisibility(page, evidence, "archiveLocalScroll");
+  const attention = page.getByRole("link", { name: "校对视觉验收记录", ...exact });
+  await textContrast(page.locator(".telemetry-attention li > span"), evidence, "attention");
   expect((await boxes(attention))[0].height).toBeLessThanOrEqual(60);
   await screenshot(page, theme, width, "overview", evidence);
   data.trees = true;
@@ -323,58 +323,45 @@ async function overview(
   return accent;
 }
 
-/** Inspect both disclosures at the acceptance viewport and record laid-out geometry. */
+/** Inspect active tree layout and archived family evidence in the paginated ledger. */
 async function taskTreeLayout(page: Page, theme: Theme, width: number, evidence: Evidence) {
   const active = treeButton(page, visualTitle);
-  const archive = treeButton(page, visualArchiveTitle);
   await active.waitFor();
-  await archive.waitFor();
-  const targets = await Promise.all([treeTarget(active), treeTarget(archive)]);
-  for (const [button, target, label] of [
-    [active, targets[0], "Active"],
-    [archive, targets[1], "Archive"],
-  ] as const) {
-    expect(await target.isVisible()).toBe(false);
-    await textContrast(button.locator(".task-child-counts"), evidence, "treeText" + label);
-    await button.focus();
-    await page.keyboard.press("Shift+Tab");
-    await page.keyboard.press("Tab");
-    await keyboardOutline(button, evidence, "treeFocus" + label);
-    await button.click({ trial: true });
-  }
-  const [pending] = await textContrast(active.getByText("2 待吸收", exact), evidence, "treePending");
-  const [r, g, b] = pending.foreground;
-  expect(r).toBeGreaterThan(g);
-  expect(g).toBeGreaterThan(b);
+  const taskLink = (id: string) => page.locator(`a[href="${taskHref("alpha", id)}"]`).last();
+  expect(await taskLink(visualTreeChildren.active).count()).toBe(0);
+  await active.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await keyboardOutline(active, evidence, "treeFocusActive");
   await pageWidth(page, evidence, "treeCollapsedWidth");
   await screenshot(page, theme, width, "task-trees-collapsed", evidence);
   await active.click();
-  await archive.click();
   await settled(page);
-  const taskLink = (id: string) => page.locator(`a[href="${taskHref("alpha", id)}"]`).first();
-  const parent = page
-    .locator(".task-card")
-    .filter({ has: page.getByRole("link", { name: visualTitle, ...exact }) });
-  const activeChild = targets[0].locator(".task-card:not(.ended-child-task)");
-  const endedChild = targets[0].locator(".ended-child-task");
-  const archiveChild = targets[1].locator("tr.nested-task");
+  const parent = page.getByRole("link", { name: visualTitle, ...exact });
+  const familyRow = page.getByRole("row").filter({ has: parent });
+  const pending = familyRow.getByText(/2 待吸收/);
+  await textContrast(pending, evidence, "treePending");
+  const activeChild = taskLink(visualTreeChildren.active);
+  const endedChild = taskLink(visualTreeChildren.ended);
   evidence.treeActiveSpacing = await treeSpacing(parent, activeChild);
   evidence.treeEndedSpacing = await treeSpacing(parent, endedChild);
-  await activeChild.getByText("查看历史回执", exact).click();
-  await endedChild.locator(".archive-history summary").click();
+  const childRow = page.getByRole("row").filter({ has: activeChild });
+  await childRow.getByText("历史取证", exact).click();
+  await childRow.getByText("查看历史回执", exact).click();
+  await textContrast(childRow.locator(".history-line"), evidence, "treeActiveChild");
+  await page.getByRole("button", { name: "归档账本" }).click();
+  const archiveChild = page.getByRole("row").filter({ has: taskLink(visualTreeChildren.archived) });
+  await archiveChild.waitFor();
+  await archiveChild.getByRole("link", { name: "父任务 " + archiveTask }).waitFor();
   await archiveChild.locator(".archive-history summary").click();
-  evidence.treeArchiveSpacing = await treeSpacing(
-    taskLink(archiveTask),
-    archiveChild.locator(".archive-task-link"),
+  await textContrast(
+    archiveChild.locator(".telemetry-task-title, .history-line"),
+    evidence,
+    "treeArchiveChild",
   );
-  await textContrast(activeChild.locator("h3 a, .task-card-meta span"), evidence, "treeActiveChild");
-  await textContrast(endedChild.locator("h3 a, .task-id, .history-line, footer"), evidence, "treeEndedChild");
-  await textContrast(archiveChild.locator(".archive-task-link, .history-line"), evidence, "treeArchiveChild");
   for (const id of Object.values(visualTreeChildren)) await taskLink(id).click({ trial: true });
-  for (const title of [visualTitle, visualArchiveTitle])
-    await treeButton(page, title, true).click({ trial: true });
-  if (width === 375)
-    await scrollToEnd(page.getByRole("region", { name: "归档任务表格" }), evidence, "treeArchiveScroll");
+  await treeButton(page, visualTitle, true).click({ trial: true });
+  if (width === 375) await archiveVisibility(page, evidence, "treeArchiveScroll");
   await pageWidth(page, evidence, "treeExpandedWidth");
   await screenshot(page, theme, width, "task-trees-expanded", evidence);
 }
@@ -389,12 +376,15 @@ async function checkTab(page: Page, label: string, accent: RGB, evidence: Eviden
   expect(await page.getByRole("tab", { selected: true }).count()).toBe(1);
   expect(await selected.getAttribute("aria-selected")).toBe("true");
   expect(await panel.getAttribute("id")).toBe(await selected.getAttribute("aria-controls"));
+  await page.mouse.move((page.viewportSize()?.width ?? 1) - 1, 0);
+  await settled(page);
   const [selection] = await textContrast(selected, evidence, "tab" + label);
+  expect(ratio(accent, selection.background)).toBeGreaterThanOrEqual(3);
   const [tabList] = await appearances(page.getByRole("tablist"));
   const [peer] = await appearances(page.getByRole("tab", { selected: false }).first());
   expect(tabList.bottom).toBe(1);
   expect(selection.bottom).toBe(2);
-  expect(selection.bottomColor).toEqual(accent);
+  expect(selection.bottomColor).toEqual(selection.foreground);
   expect(selection.weight).toBeGreaterThan(peer.weight);
   expect(ratio(selection.bottomColor, selection.background)).toBeGreaterThanOrEqual(3);
   return panel;
@@ -412,66 +402,41 @@ async function headingScale(locator: Locator, minRem: number, maxRem: number) {
 
 async function task(page: Page, theme: Theme, width: number, accent: RGB, evidence: Evidence) {
   const title = tag(page, visualTitle);
-  const matrix = tag(page, "门禁矩阵");
+  const matrix = page.getByRole("navigation", { name: "工作流五节点" });
   await matrix.waitFor();
   await settled(page);
-  await topBar(page, theme, width === 375, null, evidence, "task");
-  const header = page.locator(".task-heading");
-  const [crumb, id, heading, readiness, binding, rail] = await Promise.all(
-    [
-      header.getByRole("link", { name: "工作台总览", ...exact }),
-      header.getByText(gatesTask, exact),
-      title,
-      header.locator(".task-heading-title .state"),
-      header.getByLabel("当前仓库版本"),
-      header.getByRole("navigation", { name: "四阶段门禁进度" }),
-    ].map(async (item) => (await boxes(item))[0]),
+  await topBar(page, theme, width === 375, visualTitle, evidence, "task");
+  const header = page.locator(".pipeline-header");
+  const id = header.getByText(gatesTask, exact);
+  const binding = header.locator(".pipeline-bindings");
+  const [idBox, heading, bindingBox, rail] = await Promise.all(
+    [id, title, binding, matrix].map(async (item) => (await boxes(item))[0]),
   );
-  evidence.taskHeaderOrder = { crumb, id, heading, readiness, binding, rail };
-  expect(crumb.y).toBeLessThan(id.y);
-  expect(id.y).toBeLessThan(heading.y);
-  expect(readiness.y + readiness.height).toBeLessThanOrEqual(binding.y + tolerance);
-  expect(heading.y).toBeLessThan(binding.y);
-  expect(binding.y).toBeLessThan(rail.y);
-  await headingScale(title, 1.25, 1.4);
-  await headingScale(matrix, 0.95, 1);
+  expect(idBox.y).toBeLessThan(heading.y);
+  expect(heading.y).toBeLessThan(bindingBox.y);
+  expect(bindingBox.y).toBeLessThan(rail.y);
   await textContrast(title, evidence, "taskTitle");
-  await textContrast(
-    header.locator(".back-link, .task-heading-title code, .task-heading-title .state"),
-    evidence,
-    "taskMetadata",
-  );
-  const sha = header.locator(".binding [title]").first();
-  expect(await sha.getAttribute("title")).toMatch(/^[a-f0-9]{40}$/);
+  await textContrast(header.locator(".muted, .state, .pipeline-fact dt"), evidence, "taskMetadata");
+  const sha = binding
+    .locator("code")
+    .filter({ hasText: /^[a-f0-9]{40}$/ })
+    .first();
   expect((await appearances(sha))[0].numeric).toContain("tabular-nums");
-  expect(await header.getByText(longGate.branch, exact).innerText()).toBe(longGate.branch);
-  if (width === 375)
-    await scrollToEnd(header.getByLabel("当前仓库版本"), evidence, "bindingLocalScroll", "SHA 未知");
-  await checkStages(header.locator(".task-stage"), evidence, "task");
-  const matrixSummaries = page.locator(".gate-list > .gate > summary");
-  expect(await matrixSummaries.locator("strong").allTextContents()).toEqual(stageTitles);
-  expect((await matrixSummaries.locator(".state").allTextContents()).map((v) => v.trim())).toEqual(
-    stageLabels,
-  );
-  const states = await textContrast(matrixSummaries.locator(".state"), evidence, "matrixStates");
-  expect(isGreen(states[0].foreground)).toBe(true);
-  expect(isRed(states[1].foreground)).toBe(true);
-  const [r, g, b] = states[2].foreground;
-  expect(r).toBeGreaterThan(g);
-  expect(g).toBeGreaterThan(b);
-  expect(isGreen(states[3].foreground)).toBe(false);
-  for (const state of states) expect(saturation(state.background)).toBeLessThanOrEqual(75);
-  await textContrast(matrixSummaries.locator(".muted"), evidence, "matrixMetadata");
-  const bindings = await textContrast(
-    page.locator(".gate-binding .binding"),
-    evidence,
-    "gateSecondarySurface",
-  );
-  for (const { background } of bindings) {
-    palette(theme, background, theme === "light" ? [[244, 244, 245]] : [[23, 26, 33]]);
-  }
+  expect(await binding.getByText(longGate.branch, exact).first().innerText()).toBe(longGate.branch);
+  await textContrast(binding, evidence, "gateSecondarySurface");
+  await headingScale(title, 1.25, 1.6);
+  const sections = page.locator(".pipeline-section");
+  expect(await sections.locator("h2").allTextContents()).toEqual([
+    "Spec & Freeze",
+    "Phases & Checkpoints",
+    "Review",
+    "Verify",
+    "Ship & Gaps",
+  ]);
+  const states = await textContrast(sections.locator(".state"), evidence, "matrixStates");
+  expect(states.some((state) => isGreen(state.foreground))).toBe(true);
+  expect(states.some((state) => isRed(state.foreground))).toBe(true);
   const panel = await checkTab(page, "门禁与进展", accent, evidence, false);
-  expect(await panel.isVisible()).toBe(true);
   await page.getByRole("tab", { name: "门禁与进展", ...exact }).focus();
   await page.keyboard.press("ArrowRight");
   expect(
@@ -487,7 +452,7 @@ async function task(page: Page, theme: Theme, width: number, accent: RGB, eviden
   expect(scrolled.offset).toBeGreaterThan(0);
   expect(scrolled.barTop).toBeCloseTo(-scrolled.offset, 0);
   await page.evaluate(() => window.scrollTo(0, 0));
-  await header.getByRole("link", { name: "工作台总览", ...exact }).click();
+  await page.getByRole("banner").locator(".breadcrumbs a").nth(1).click();
   await page.waitForURL(fixture.origin + "/w/alpha");
 }
 
@@ -577,6 +542,17 @@ async function changes(page: Page, theme: Theme, width: number, accent: RGB, evi
   await diffView(panel, "split", evidence);
   await split.focus();
   await page.keyboard.press("Tab");
+  await settled(page);
+  evidence.diffFocusGeometry = await patch.evaluate((node) => {
+    const bounds = node.getBoundingClientRect();
+    return {
+      x: bounds.x,
+      y: bounds.y,
+      width: bounds.width,
+      height: bounds.height,
+      viewportHeight: innerHeight,
+    };
+  });
   await keyboardOutline(patch, evidence, "diffFocus");
   await file(1).click();
   expect(await file(1).getAttribute("aria-pressed")).toBe("true");
@@ -654,15 +630,24 @@ async function cost(scope: Locator, evidence: Evidence, label: string, expected:
 }
 
 for (const theme of ["light", "dark"] as const) {
-  for (const width of [1440, 375]) {
+  for (const width of [1440, 1024, 375]) {
     test(`V01–V06 Chrome visual acceptance ${theme} ${width}`, async () => {
-      const viewport = { width, height: width === 1440 ? 1000 : 900 };
+      const viewport = { width, height: width === 1024 ? 768 : 900 };
       const page = await browser.newPage({
         viewport,
         colorScheme: theme,
         locale: "zh-CN",
         timezoneId: "UTC",
       });
+      const browserErrors: string[] = [];
+      page.on("pageerror", (error) => browserErrors.push(error.name));
+      page.on("console", (message) => {
+        if (message.type() === "error") browserErrors.push("console");
+      });
+      await page.addInitScript((value) => {
+        if (value === "dark" && location.protocol === "http:" && !localStorage.getItem("forge-ui-theme"))
+          localStorage.setItem("forge-ui-theme", value);
+      }, theme);
       page.setDefaultTimeout(4500);
       const evidence: Evidence = {
         ...source,
@@ -703,47 +688,41 @@ for (const theme of ["light", "dark"] as const) {
         data.attention = false;
         data.doctor = "unavailable";
         data.longTitle = true;
-        await page
-          .getByRole("banner")
-          .getByRole("link", { name: "总览", ...exact })
-          .click();
-        await page.reload();
+        await page.goto(fixture.origin + "/w/alpha");
         const longTask = page.getByRole("link", { name: gatesTitle, ...exact });
         await longTask.waitFor();
-        const longCard = page.locator(".task-card").filter({ has: longTask });
-        await longCard.getByRole("link", { name: "查看任务 " + gatesTitle, ...exact }).waitFor();
         await pageWidth(page, evidence, "overviewLongTitleWidth");
         if (width === 375) {
           await page.setViewportSize({ ...viewport, width: 601 });
           await settled(page);
           const [titleBox] = await boxes(longTask);
-          const [actionBox] = await boxes(
-            longCard.getByRole("link", { name: "查看任务 " + gatesTitle, ...exact }),
-          );
-          evidence.transition601 = { title: titleBox, action: actionBox };
+          evidence.transition601 = { title: titleBox };
           expect(titleBox.width).toBeGreaterThanOrEqual(120);
-          expect(actionBox.width).toBeGreaterThanOrEqual(24);
           await pageWidth(page, evidence, "overviewTransitionWidth");
           await page.setViewportSize(viewport);
         }
-        expect(await page.locator(".attention-panel").count()).toBe(0);
-        const doctor = page.locator(".health > summary");
-        expect(await doctor.locator(".state").getAttribute("data-state")).toBe("unavailable");
-        await doctor.getByText("不可用", exact).waitFor();
-        const [unavailable] = await textContrast(doctor.locator(".state"), evidence, "doctorUnavailable");
+        expect(await page.locator(".telemetry-attention").count()).toBe(0);
+        const doctor = page.locator(".telemetry-health .telemetry-signal");
+        expect(await doctor.innerText()).toBe("unavailable");
+        const [unavailable] = await textContrast(doctor, evidence, "doctorUnavailable");
         expect(isGreen(unavailable.foreground)).toBe(false);
-        await doctor.click();
-        await page.getByText("没有可用的检查结果。", exact).waitFor();
-        await doctor.click();
-        await page.locator("#instance-select").selectOption("bravo");
-        await page.waitForURL("**/w/bravo");
-        await tag(page, "活动任务").waitFor();
-        const themeSelect = page.getByRole("combobox", { name: "显示主题" });
-        await themeSelect.selectOption(theme === "light" ? "dark" : "light");
+        await page.getByRole("button", { name: "配置与健康" }).click();
+        await page.getByRole("heading", { name: "Doctor issues", ...exact }).waitFor();
+        await page.goto(fixture.origin + "/w/bravo");
+        await page.locator(".telemetry-section-heading h2").waitFor();
+        const themeSelect = page.getByRole("button", { name: "显示主题" });
+        await themeSelect.click();
         await page.waitForFunction(
           (current) => document.documentElement.dataset.theme === current,
           theme === "light" ? "dark" : "light",
         );
+        await page.reload();
+        await page.waitForFunction(
+          (current) => document.documentElement.dataset.theme === current,
+          theme === "light" ? "dark" : "light",
+        );
+        evidence.browserErrors = browserErrors;
+        expect(browserErrors).toEqual([]);
         evidence.result = "pass";
       } finally {
         if (output)

@@ -69,16 +69,13 @@ export async function buildUi(root: string, dist: string): Promise<void> {
 
 /** Bundle local stylesheet imports into a single nonempty browser stylesheet. */
 async function compileStyles(ui: string): Promise<string> {
-  const build = await Bun.build({
-    entrypoints: [join(ui, "src/styles.css")],
-    target: "browser",
-    minify: true,
-    throw: false,
-  });
-  const [asset] = build.outputs;
-  if (!build.success || build.outputs.length !== 1 || !asset.path.endsWith(".css"))
-    throw new Error("UI CSS build failed: " + (build.logs.join("\n") || "Expected one CSS asset"));
-  const output = await asset.text();
-  if (!output.trim()) throw new Error("UI CSS build failed: Empty CSS asset");
-  return output;
+  const from = join(ui, "src/styles.css");
+  const [{ default: tailwind }, { default: postcss }] = await Promise.all([
+    import("@tailwindcss/postcss"),
+    import("postcss"),
+  ]);
+  const source = await Bun.file(from).text();
+  const result = await postcss([tailwind({ base: ui, optimize: true })]).process(source, { from });
+  if (!result.css.trim()) throw new Error("UI CSS build failed: Empty CSS asset");
+  return result.css;
 }

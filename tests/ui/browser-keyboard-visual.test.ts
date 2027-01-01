@@ -9,9 +9,11 @@ import {
   closedPalette,
   exact,
   focused,
+  highlightOption,
   jump,
   keyboardBrowser,
   nameCatalog,
+  openArchive,
   openPalette,
   palette,
   paletteInput,
@@ -69,14 +71,13 @@ async function checkGeometry(page: Page, width: number, evidence: Evidence) {
   const [banner] = await boxes(bar);
   const selectors = [
     ".wordmark",
-    "#instance-select",
-    ".instance-links a:first-child",
-    ".instance-links a:last-child",
-    ".instance-meta .state",
-    ".instance-meta .mono",
-    "details.health > summary",
+    ".breadcrumbs",
+    ".instance-links a",
     ".connection",
-    ".theme-control",
+    ".freshness-status",
+    'button[aria-label="重新读取"]',
+    ".docs-link",
+    ".theme-toggle",
     'button[aria-label="快速跳转"]',
   ];
   const chrome = await Promise.all(
@@ -90,12 +91,6 @@ async function checkGeometry(page: Page, width: number, evidence: Evidence) {
     expect(banner.height).toBeLessThanOrEqual(56);
   } else {
     expect(spread).toBeGreaterThan(20);
-  }
-  if (width === 375) {
-    const version = bar.locator(".instance-meta .mono");
-    await shown(version);
-    expect(await version.innerText()).toContain(kitVersion);
-    await assertUnclippedWidth(version);
   }
 
   const scope = page.locator(".change-scope");
@@ -221,16 +216,20 @@ async function checkPanel(page: Page, width: number, evidence: Evidence) {
 
   const markers = [
     ["INDEX READER", "进行中", "activeTaskState"],
-    ["RETIRED REPORTER", "已关闭", "archivedTaskState"],
     ["alpha", "当前", "currentInstance"],
     ["OFFLINE FIXTURE", "离线", "offlineInstance"],
   ];
   for (const [input, text, label] of markers) {
     await query.fill(input);
+    if (label.endsWith("Instance"))
+      await highlightOption(
+        page,
+        panel.getByRole("group", { name: "工作台" }).getByRole("option").filter({ hasText: text }),
+      );
     await contrast(selected.getByText(text, exact), evidence, label);
   }
   await query.fill("INDEX READER");
-  await contrast(selected.getByText("browser-task", exact), evidence, "taskId");
+  await contrast(selected.getByText("browser-task · alpha", exact), evidence, "taskId");
   await contrast(query, evidence, "query");
   await query.fill("nothing will match this fixture");
   await contrast(panel.getByText("没有匹配的结果。", exact), evidence, "empty");
@@ -270,7 +269,7 @@ for (const theme of ["light", "dark"] satisfies Theme[]) {
           await shown(page.getByRole("button", { name: /other-only.txt/ }));
           await page.getByRole("button", { name: new RegExp(sameFile) }).click();
           await shown(page.locator(".diff-code").filter({ hasText: "other range fixture patch" }));
-          const navigation = page.getByRole("navigation", { name: "工作台页面", ...exact });
+          const navigation = page.getByRole("banner").locator(".instance-links");
           await shown(navigation);
           const evidence: Evidence = {
             chrome: page.context().browser()?.version(),
@@ -297,6 +296,27 @@ for (const theme of ["light", "dark"] satisfies Theme[]) {
           await navigation.getByRole("link", { name: "成本与返工", ...exact }).click();
           await page.waitForURL(fixture.origin + "/w/alpha/cost");
           await shown(page.getByRole("heading", { name: "成本与返工", ...exact }));
+          await page
+            .getByRole("navigation", { name: "工作台路径", exact: true })
+            .locator('a[href="/w/alpha"]')
+            .click();
+          await openArchive(page);
+          await shownText(page, "Retired reporter contract");
+          if (width === 375) {
+            const version = page.locator(".telemetry-page-heading p");
+            await shown(version);
+            expect(await version.innerText()).toContain(kitVersion);
+            await assertUnclippedWidth(version);
+          }
+          await openPalette(page);
+          await paletteInput(page).fill("RETIRED REPORTER");
+          await contrast(
+            palette(page).getByRole("option", { selected: true }).getByText("已关闭", exact),
+            evidence,
+            "archivedTaskState",
+          );
+          await page.keyboard.press("Escape");
+          await closedPalette(page);
           console.info("Chrome K08", JSON.stringify(evidence));
         },
         { viewport: { width, height: 850 }, colorScheme: theme },
@@ -305,18 +325,18 @@ for (const theme of ["light", "dark"] satisfies Theme[]) {
   }
 }
 
-test("top bar shows the full unknown version and keeps docs clickable at 375px", async () => {
+test("workspace shows the full unknown version and top bar keeps docs clickable at 375px", async () => {
   await withPage(
     async (page, fixture, traffic) => {
       unlinkSync(join(fixture.alpha.path, ".workbench/kit-lock.json"));
-      await page.goto(fixture.origin + taskPath);
+      await page.goto(fixture.origin + "/w/alpha");
       await quiet(page, traffic);
       const bar = page.getByRole("banner");
-      const version = bar.locator(".instance-meta .mono");
+      const version = page.locator(".telemetry-page-heading p");
       const docs = bar.getByRole("link", { name: "文档", ...exact });
       await shown(version);
       await settled(page);
-      expect(await version.textContent()).toBe("Kit 版本未知");
+      expect(await version.textContent()).toContain("版本未知");
       await assertUnclippedWidth(version);
       await assertWidth(page, 375);
       expect(await docs.getAttribute("href")).toBe("/docs/");
@@ -333,8 +353,10 @@ for (const width of [640, 930]) {
         await page.goto(fixture.origin + taskPath);
         await quiet(page, traffic);
         const bar = page.getByRole("banner");
-        const picker = bar.getByRole("combobox", { name: "工作台", ...exact });
-        const overview = bar.getByRole("link", { name: "总览", ...exact });
+        const picker = bar.getByRole("link", { name: "Forge Observatory", ...exact });
+        const overview = bar
+          .getByRole("navigation", { name: "工作台路径", ...exact })
+          .locator('a[href="/w/alpha"]');
         const cost = bar.getByRole("link", { name: "成本与返工", ...exact });
         const docs = bar.getByRole("link", { name: "文档", ...exact });
         const [[banner], [select], links] = await Promise.all([

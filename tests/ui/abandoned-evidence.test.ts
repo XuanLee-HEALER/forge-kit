@@ -26,18 +26,25 @@ test("A3 abandoned task history exposes review, verification and delivery record
       page.setDefaultTimeout(6000);
       await page.goto(`http://127.0.0.1:${server.port}` + taskHref(instance, id));
       const exact = { exact: true };
-      const history = page
+      const review = page
         .locator("section")
-        .filter({ has: page.getByRole("heading", { name: "历史记录", ...exact }) });
-      await history.waitFor();
+        .filter({ has: page.getByRole("heading", { name: "Review", ...exact }) });
+      const verify = page
+        .locator("section")
+        .filter({ has: page.getByRole("heading", { name: "Verify", ...exact }) });
+      const ship = page
+        .locator("section")
+        .filter({ has: page.getByRole("heading", { name: "Ship & Gaps", ...exact }) });
+      await review.getByText(/Fixture review/).waitFor();
       expect(await page.getByRole("navigation", { name: "四阶段门禁进度" }).count()).toBe(0);
-      await history.getByText("评审记录", exact).click();
-      await history.getByText("评审结果", exact).click();
-      await history.getByText(/Fixture review/).waitFor();
-      await history.getByText("验证记录", exact).click();
-      await history.getByText("Fixture verification", exact).waitFor();
-      await history.getByText("交付记录", exact).click();
-      await history.getByRole("row").filter({ hasText: "push" }).waitFor();
+      await verify
+        .getByRole("paragraph")
+        .filter({ hasText: /^Fixture verification$/ })
+        .waitFor();
+      await ship
+        .getByRole("strong")
+        .filter({ hasText: /^push$/ })
+        .waitFor();
     } finally {
       await browser.close();
     }

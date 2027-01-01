@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { isolateHome } from "../helpers/hermetic";
 import type { GateSnapshot } from "../../src/ledger/readiness/gate-snapshot";
 import type { Overview } from "../../ui/src/contracts";
+import type { ArchivedData } from "../../ui/src/telemetry/types";
 import { browserBuild, taskHref } from "./browser-fixture";
 import { type ClosedDetail, historicClose } from "./closed-gate-fixture";
 import { httpFixture, instancePath, openTask, taskPath, writeFixtureFile } from "./http-fixture";
@@ -97,6 +98,8 @@ test("archived HTTP reasons mask external paths and credentials while historical
     const server = f.start();
     const overview = await f.json<Overview>(server, instancePath(instance) + "/overview");
     expectPrivate(JSON.stringify(overview));
+    const archived = await f.json<ArchivedData>(server, instancePath(instance) + "/archived?limit=20");
+    expectPrivate(JSON.stringify(archived));
     for (const [id, status, round] of [
       [historic, "missing", historicalRound],
       [captured, "available", priorRound],
@@ -106,6 +109,11 @@ test("archived HTTP reasons mask external paths and credentials while historical
       const card = overview.archived_tasks.find(({ task_id }) => task_id === id);
       expect(detail.closure).toMatchObject({ status, force_incomplete: true });
       expect(card?.closure).toEqual(detail.closure);
+      const archivedRow = archived.archived_tasks.find(({ task_id }) => task_id === id);
+      if (id === historic) {
+        expect(archivedRow?.closure).toBeNull();
+        expect(archivedRow?.closure_summary).toEqual(detail.closure);
+      } else expect(archivedRow?.closure).toEqual(detail.closure);
       expectReadableReason(detail.closure.force_reason!);
       expectPrivate(JSON.stringify(detail));
       expect(detail.reviews).toContainEqual(
@@ -156,9 +164,8 @@ test("Chrome shows readable archived reasons, escapes markup, and identifies his
       const page = await browser.newPage();
       page.setDefaultTimeout(6000);
       await page.goto(origin + "/w/" + instance);
-      const archive = page
-        .locator("section")
-        .filter({ has: page.getByRole("heading", { name: "归档任务", ...exact }) });
+      const archive = page.locator("section").filter({ has: page.getByRole("button", { name: /归档账本/ }) });
+      await archive.getByRole("button", { name: /归档账本/ }).click();
       for (const id of [historic, captured]) {
         const row = archive
           .getByRole("row")
@@ -171,23 +178,23 @@ test("Chrome shows readable archived reasons, escapes markup, and identifies his
       expectPrivate(await archive.innerText());
 
       await archive.locator(`a[href="${taskHref(instance, historic)}"]`).click();
-      const headingReason = page.locator(".task-heading").getByText(/强关原因/);
+      const headingReason = page.locator(".pipeline-header").getByText(/强关原因/);
       await headingReason.waitFor();
       expectReadableReason(await headingReason.innerText());
       expect(await page.locator("#archive-force-markup").count()).toBe(0);
 
-      const history = page
-        .locator("section")
-        .filter({ has: page.getByRole("heading", { name: "历史记录", ...exact }) });
-      await history.getByText("评审记录", exact).click();
-      await history.getByText(/报告角色\s*quality/).waitFor();
-      expect(await history.getByText(/已记录角色\s*无/).count()).toBe(0);
-      await history.getByText("评审结果", exact).click();
-      await history.getByText(/Fixture review/).waitFor();
+      const review = page.locator("#workflow-review");
+      const historicRound = review.locator(".pipeline-group").filter({ hasText: "Fixture review" });
+      await historicRound.getByText("Fixture review", exact).waitFor();
+      expect(await historicRound.getByText("quality", exact).count()).toBeGreaterThan(0);
+      expect(await historicRound.getByText("未知 / 待刷新", exact).count()).toBeGreaterThan(0);
+      expect(await historicRound.getByText("未记录", exact).count()).toBe(0);
 
-      const closeMilestone = page.locator("li").filter({ has: page.getByText("TASK_CLOSED", exact) });
-      await closeMilestone.getByRole("button", { name: "原始事件", ...exact }).click();
+      await page.getByRole("button", { name: /账本事件/ }).click();
+      await page.getByRole("textbox", { name: "事件类型" }).fill("TASK_CLOSED");
+      await page.getByRole("button", { name: "筛选", exact: true }).click();
       const event = page.locator(".event-browser li").filter({ has: page.getByText("TASK_CLOSED", exact) });
+      await event.locator("summary").click();
       const data = event.getByText(/继续说明/);
       await data.waitFor();
       const rawEvent = await data.innerText();
@@ -198,13 +205,13 @@ test("Chrome shows readable archived reasons, escapes markup, and identifies his
       await page.goto(origin + taskHref(instance, captured));
       await headingReason.waitFor();
       expectReadableReason(await headingReason.innerText());
-      const review = page.locator("#gate-review");
-      const summary = review.locator(":scope > summary");
-      await summary.waitFor();
-      if ((await review.getAttribute("open")) === null) await summary.click();
-      await review.getByText(/报告角色\s*quality/).waitFor();
-      await review.getByText(/已记录角色\s*quality/).waitFor();
-      expect(await review.getByText(/已记录角色\s*无/).count()).toBe(0);
+      const capturedGroup = review
+        .locator(".pipeline-group")
+        .filter({ has: page.getByText("已记录", exact) });
+      const quality = capturedGroup.getByRole("row").filter({ has: page.getByText("quality", exact) });
+      await quality.getByText("已记录", exact).waitFor();
+      expect(await quality.getByText("必需", exact).count()).toBe(1);
+      expect(await quality.getByText("未记录", exact).count()).toBe(0);
       expect(await page.locator("#archive-force-markup").count()).toBe(0);
       console.info(
         `Chrome ${browser.version()} archived reasons, raw event masking and historical review roles`,
@@ -352,6 +359,8 @@ test("damaged snapshot revisions and contradictory stages stay neutral in archiv
     }
     const server = f.start();
     const overview = await f.json<Overview>(server, instancePath(instance) + "/overview");
+    const archived = await f.json<ArchivedData>(server, instancePath(instance) + "/archived?limit=20");
+    expectPrivate(JSON.stringify(archived));
     for (const [id] of badSnapshots) {
       const detail = await f.json<ClosedDetail>(server, taskPath(instance, id));
       const card = overview.archived_tasks.find(({ task_id }) => task_id === id);
@@ -362,6 +371,9 @@ test("damaged snapshot revisions and contradictory stages stay neutral in archiv
         evidence_summary: { overall: { state: "archived" } },
       });
       expect(card?.closure).toEqual(detail.closure);
+      const archivedRow = archived.archived_tasks.find(({ task_id }) => task_id === id);
+      expect(archivedRow?.closure).toBeNull();
+      expect(archivedRow?.closure_summary).toEqual(detail.closure);
       expectReadableReason(detail.closure.force_reason!);
     }
   } finally {

@@ -8,6 +8,8 @@
  * bun tests/ui/live-read-model/run.ts stage-readmodel "$lease" "$reports"
  * bun tests/ui/live-read-model/run.ts stage-compat "$lease" "$reports"
  * bun tests/ui/live-read-model/run.ts stage-perf "$lease" "$reports"
+ * bun tests/ui/live-read-model/run.ts stage-telemetry-1440-light "$lease" "$reports"
+ * (repeat for 1440-dark, 1024-light, 1024-dark, stage-telemetry-events, and stage-telemetry-recovery)
  * bun tests/ui/live-read-model/run.ts teardown "$lease" "$reports"
  */
 import { randomUUID } from "node:crypto";
@@ -35,7 +37,8 @@ const read = <T>(path: string): T => JSON.parse(readFileSync(path, "utf8"));
 const [stage, leaseFile, reports] = process.argv.slice(2);
 const repo = resolve(import.meta.dir, "../../..");
 const command = "bun tests/ui/live-read-model/run.ts " + stage + " <lease> <reports>";
-const receiptContext: Record<string, unknown> = {};
+const receiptId = randomUUID();
+const receiptContext: Record<string, unknown> = { receiptId };
 const counterPath = () => join(reports, "scaffold-exceptions.json");
 const exceptionCount = () => (existsSync(counterPath()) ? read<number>(counterPath()) : 0);
 const output = (data: { status: string; exitCode: number; [key: string]: unknown }) => {
@@ -46,7 +49,7 @@ const output = (data: { status: string; exitCode: number; [key: string]: unknown
         ? exceptionCount()
         : 0;
   const receipt = { command, ...receiptContext, ...data, consecutiveExceptions };
-  json(join(reports, stage + "-" + randomUUID() + ".json"), receipt);
+  json(join(reports, stage + "-" + receiptId + ".json"), receipt);
   json(join(reports, stage + ".json"), receipt);
   json(counterPath(), consecutiveExceptions);
   process.exitCode = data.exitCode;
@@ -101,7 +104,7 @@ async function setup() {
   const sha = head.stdout.toString().trim();
   const codes: Record<string, number | null> = {};
   Object.assign(receiptContext, { sha, codes });
-  for (const phase of ["check", "build"]) {
+  for (const phase of ["check", "build", "docs-build"]) {
     const result = Bun.spawnSync(["just", phase], {
       cwd: repo,
       stdout: "pipe",
@@ -114,6 +117,12 @@ async function setup() {
       output({ command, sha, codes, status: "failed", exitCode: 1, incomplete: ["E01/E02"] });
       return;
     }
+  }
+  const staticFiles = readdirSync(join(repo, "dist/ui")).sort();
+  receiptContext.staticFiles = staticFiles;
+  if (staticFiles.join(",") !== "app.css,app.js,index.html") {
+    output({ status: "failed", exitCode: 1, incomplete: ["T01 static file set"] });
+    return;
   }
   const s = sandbox();
   const lease: Lease = { root: realpathSync(s.root), token: randomUUID(), sha, env: s.env };
@@ -203,8 +212,23 @@ async function main() {
       "tests/ui/history-http.test.ts",
     ],
     "stage-perf": ["tests/ui/read-model-refresh.test.ts"],
+    "stage-telemetry-events": [
+      "tests/ui/browser-snapshots.test.ts",
+      "tests/ui/browser-family.test.ts",
+      "tests/ui/sse-updates.test.ts",
+    ],
+    "stage-telemetry-recovery": [
+      "tests/ui/browser-snapshots.test.ts",
+      "tests/ui/browser-jump-isolation.test.ts",
+      "tests/ui/browser-changes-cost.test.ts",
+      "tests/ui/http-ledger.test.ts",
+      "tests/ui/archive-privacy.test.ts",
+      "tests/ui/http-boundaries.test.ts",
+    ],
   };
+  const matrix = /^stage-telemetry-(1440|1024)-(light|dark)$/.exec(stage);
   const stages = Object.keys(supplements);
+  if (matrix) stages.push(stage);
   if (!stages.includes(stage)) throw new Error("unknown stage");
   const { Checks, fixture, AssertionFailure } = await import("./harness");
   const checks = new Checks();
@@ -214,7 +238,22 @@ async function main() {
   try {
     verifyArtifacts(lease);
     f = fixture(lease, stage);
+    if (matrix)
+      await (await import("./telemetry-stage")).telemetryStage(
+        f,
+        checks,
+        reports,
+        Number(matrix[1]),
+        matrix[2] as "light" | "dark",
+        receiptId,
+      );
     switch (stage) {
+      case "stage-telemetry-recovery":
+        await (await import("./telemetry-recovery")).telemetryRecovery(f, checks);
+        break;
+      case "stage-telemetry-events":
+        await (await import("./telemetry-events")).telemetryEvents(f, checks);
+        break;
       case "stage-registry":
         await (await import("./registry-stage")).registryStage(lease, f, checks);
         break;
@@ -230,10 +269,17 @@ async function main() {
     }
     completed = true;
   } catch (error) {
-    if (!(error instanceof AssertionFailure)) checks.exceptions.push("stage execution or candidate drift");
+    if (!(error instanceof AssertionFailure))
+      checks.exceptions.push(
+        error instanceof Error && /timeout/i.test(error.name + error.message)
+          ? "stage bounded timeout"
+          : "stage execution or candidate drift",
+      );
   } finally {
     try {
       await f?.stop();
+      if (f && existsSync(join(f.root, "process-exit.json")))
+        checks.observations.serviceExit = read(join(f.root, "process-exit.json"));
     } catch {
       checks.exceptions.push("service or process-group cleanup");
     }
@@ -259,7 +305,7 @@ async function main() {
       durationMs: performance.now() - start,
       unexecuted: completed ? [] : ["remaining assertions in " + stage],
       assertionCount: checks.passed.length + checks.failed.length,
-      independentEvidencePaths: supplements[stage],
+      independentEvidencePaths: supplements[stage] ?? [],
       ...checks,
     });
   }

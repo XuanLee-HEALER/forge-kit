@@ -92,6 +92,7 @@ const serialFiles = new Set([
   "tests/ui/session-http.test.ts",
   "tests/ui/session-sse.test.ts",
   "tests/ui/sse-updates.test.ts",
+  "tests/ui/workflow-waiver-browser.test.ts",
 ]);
 
 function rank(job: TestJob) {

@@ -1,5 +1,6 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { SnapshotClient } from "../../ui/src/client";
+import type { EvidenceHistory, TaskDetail } from "../../ui/src/contracts";
 
 const instance = "/api/instances/fixture";
 const task = `${instance}/tasks/alpha`;
@@ -38,6 +39,45 @@ async function prime(path: string, value: unknown, binding?: string) {
   expect(client.get(path)).toMatchObject({ state: "ready", value });
 }
 
+function detailValue(taskId: string): TaskDetail {
+  const history: EvidenceHistory = {
+    state: "none",
+    pass_count: 0,
+    latest_pass: null,
+    latest_failure: null,
+    reason: "no_evidence",
+  };
+  return {
+    task: {
+      task_id: taskId,
+      title: taskId,
+      status: "OPEN",
+      endpoint: "local",
+      parent_task_id: null,
+      verification_depth: "targeted",
+      open_blockers: 0,
+      created_at: "2026-01-01T00:00:00.000Z",
+      updated_at: "2026-01-01T00:00:00.000Z",
+      closed_at: null,
+    },
+    parent: null,
+    children: [],
+    task_repos: [],
+    evidence_summary: { overall: history, review: history, verify: history, fat: history },
+    attachment_evidence: [],
+    readiness: null,
+    spec: null,
+    assumptions: null,
+    tech_stack: null,
+    stages: [],
+    reviews: [],
+    verification: [],
+    delivery: [],
+    approvals: [],
+    milestones: [],
+  };
+}
+
 function deny(
   path: string,
   scope: string | undefined,
@@ -54,9 +94,9 @@ test("B02 a missing task reported by cost withdraws its mounted detail and cache
   const cost = `${task}/cost`;
   const events = `${task}/events?limit=10`;
   const otherTask = `${instance}/tasks/alpha-other`;
-  await prime(task, { task: { task_id: "alpha" } });
+  await prime(task, detailValue("alpha"));
   await prime(events, "old events");
-  await prime(otherTask, { task: { task_id: "alpha-other" } });
+  await prime(otherTask, detailValue("alpha-other"));
   const observations: string[] = [];
   const unsubscribe = client.subscribe(task, () => observations.push(client.get(task).state));
   client.subscribe(cost, () => {});
@@ -122,7 +162,7 @@ test("B03 a forbidden file withdraws its preview while the task and other file r
   startClient();
   const file = `${task}/artifact?scope=spec&path=ssot.md`;
   const otherFile = `${task}/artifact?scope=spec&path=test-spec.md`;
-  await prime(task, { task: { task_id: "alpha" } });
+  await prime(task, detailValue("alpha"));
   await prime(file, "old file preview");
   await prime(otherFile, "independent file preview");
   client.subscribe(task, () => {});
@@ -155,7 +195,7 @@ test("B04 task retry restores media after a transient instance failure with the 
     size_bytes: 8,
   };
   await prime(overview, { instance: { id: "fixture", root } }, binding);
-  await prime(task, { task: { task_id: "alpha" } }, binding);
+  await prime(task, detailValue("alpha"), binding);
   await prime(metadata, image, binding);
   client.subscribe(task, () => {});
   const unmountMetadata = client.subscribe(metadata, () => {});
@@ -201,4 +241,138 @@ test("B04 task retry restores media after a transient instance failure with the 
   expect(await client.readMedia(media, metadata, signal)).toMatchObject({ state: "failed" });
   expect(client.bindingState).toEqual({ version: recoveredVersion + 1, valid: false });
   expect(client.get(metadata)).toMatchObject({ state: "failed", invalidated: true });
+});
+
+const freshness = { stale: true, refreshing: true, refreshed_at: null };
+const workflowValue = (taskId: string) => ({
+  task: { task_id: taskId, title: taskId, status: "OPEN", endpoint: "local", parent_task_id: null },
+  parent: null,
+  children: null,
+  task_repos: null,
+  readiness: null,
+  spec: null,
+  phase: null,
+  review: null,
+  verify: null,
+  ship: null,
+  gaps: null,
+  freshness,
+});
+const workspaceValue = (root: string) => ({
+  instance: {
+    id: "fixture",
+    name: "fixture",
+    root,
+    online: true,
+    active_task_count: null,
+    kit_version: null,
+    unavailable_reason: null,
+  },
+  health: {
+    status: "unknown",
+    issue_count: null,
+    hygiene_count: null,
+    hooks_trusted: null,
+    hooks_total: null,
+    top_issue: null,
+    runs_bytes: null,
+  },
+  blueprint: null,
+  attention: null,
+  active_tasks: null,
+  archived_count: null,
+  freshness,
+});
+
+for (const endpoint of ["overview", "workspace"]) {
+  test(`T08 ${endpoint} identity mismatch withdraws the entire instance snapshot`, async () => {
+    const binding = "fixture-binding";
+    const root = "/fixture";
+    startClient({
+      instanceId: "fixture",
+      root,
+      binding,
+      refreshRegistry() {},
+    });
+    const path = `${instance}/${endpoint}`;
+    const workflow = `${task}/workflow`;
+    await prime(path, workspaceValue(root), binding);
+    await prime(workflow, workflowValue("alpha"), binding);
+    client.subscribe(path, () => {});
+    client.subscribe(workflow, () => {});
+    responses.set(path, () =>
+      Response.json(workspaceValue("/another-fixture"), { headers: { "X-Forge-Binding": binding } }),
+    );
+    await client.read(path, 1);
+    expect(client.get(path)).toMatchObject({ state: "failed", invalidated: true });
+    expect(client.get(workflow)).toMatchObject({ state: "failed", invalidated: true });
+    expect(client.bindingState.valid).toBe(false);
+  });
+}
+
+test("T08 a workflow identity mismatch withdraws its dependent evidence without disturbing another task", async () => {
+  const binding = "fixture-binding";
+  startClient({ instanceId: "fixture", root: "/fixture", binding, refreshRegistry() {} });
+  const workflow = `${task}/workflow`;
+  const evidence = `${task}/artifact?scope=spec&path=ssot.md`;
+  const independent = `${instance}/tasks/beta/workflow`;
+  await prime(workflow, workflowValue("alpha"), binding);
+  await prime(evidence, "old evidence", binding);
+  await prime(independent, workflowValue("beta"), binding);
+  client.subscribe(workflow, () => {});
+  client.subscribe(evidence, () => {});
+  const late = Promise.withResolvers<Response>();
+  responses.set(evidence, () => late.promise);
+  const request = client.read(evidence, 1);
+  responses.set(workflow, () =>
+    Response.json(workflowValue("beta"), { headers: { "X-Forge-Binding": binding } }),
+  );
+  await client.read(workflow, 1);
+  expect(client.get(workflow)).toMatchObject({ state: "failed", invalidated: true });
+  expect(client.get(evidence)).toMatchObject({ state: "failed", invalidated: true });
+  late.resolve(Response.json("late evidence", { headers: { "X-Forge-Binding": binding } }));
+  await request;
+  expect(client.get(evidence)).toMatchObject({ state: "failed", invalidated: true });
+  expect(client.get(independent)).toMatchObject({ state: "ready", value: workflowValue("beta") });
+  expect(client.bindingState.valid).toBe(true);
+});
+
+test("T08 coalesces completions for two home rows behind one in-flight response", async () => {
+  const fetch = startClient();
+  const path = "/api/home";
+  const home = (alphaStale: boolean) => ({
+    instances: ["alpha", "beta"].map((id) => ({
+      ...workspaceValue(`/fixture/${id}`).instance,
+      id,
+      binding: id,
+      health: workspaceValue(`/fixture/${id}`).health,
+      active_tasks: null,
+      archived_count: null,
+      attention_count: null,
+      freshness:
+        id === "alpha" && alphaStale
+          ? freshness
+          : {
+              stale: false,
+              refreshing: false,
+              refreshed_at: "2026-01-01T00:00:00.000Z",
+            },
+    })),
+  });
+  const response = (stale: boolean) =>
+    Response.json(home(stale), { headers: { "X-Forge-Binding": "alpha,beta" } });
+  const initial = Promise.withResolvers<Response>();
+  responses.set(path, () => initial.promise);
+  const reading = client.read(path, 0);
+  const time = "2026-01-01T00:00:00.000Z";
+  const pendingA = client.complete(path, 1, () => false, time, "alpha");
+  const pendingAB = client.complete(path, 2, () => true, time, "beta", [
+    { revision: 1, instanceId: "alpha", refreshedAt: time },
+    { revision: 2, instanceId: "beta", refreshedAt: time },
+  ]);
+  responses.set(path, () => response(false));
+  initial.resolve(response(true));
+  await Promise.all([reading, pendingA, pendingAB]);
+  expect(client.get(path)).toMatchObject({ state: "ready", value: home(false) });
+  expect(fetch.mock.calls.filter(([requested]) => requested === path)).toHaveLength(2);
 });

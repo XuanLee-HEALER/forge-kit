@@ -1,12 +1,13 @@
-import { Activity, Blocks, ChevronDown, Monitor, RotateCw, Search } from "./icons";
-import { useEffect, useState } from "preact/hooks";
-import { costHref, instanceHref, type useResource } from "./client";
-import { ResourceView, State, timestamp } from "./components";
-import type { Instance, Overview } from "./contracts";
+import { useEffect, useState } from "react";
+import { costHref, instanceHref, taskHref } from "./client";
+import { timestamp } from "./components";
+import { Blocks, Monitor, RotateCw, Search } from "./icons";
 import type { Connection } from "./realtime";
+import { Button } from "./components/ui/button";
 
-type Theme = "system" | "light" | "dark";
-type OverviewRequest = ReturnType<typeof useResource<Overview>>;
+import type { Freshness } from "./telemetry/types";
+
+type Theme = "light" | "dark";
 const connectionLabels: Record<Connection, string> = {
   connected: "实时连接",
   connecting: "正在连接",
@@ -14,213 +15,159 @@ const connectionLabels: Record<Connection, string> = {
   closed: "连接已断开",
 };
 
-/** Apply the remembered preference and track system color changes while system mode is selected. */
+/** Use light by default and retain the explicit preference when storage is available. */
 export function useTheme() {
   const [theme, setTheme] = useState<Theme>(() => {
-    const saved = localStorage.getItem("forge-ui-theme");
-    return saved === "light" || saved === "dark" ? saved : "system";
+    try {
+      return localStorage.getItem("forge-ui-theme") === "dark" ? "dark" : "light";
+    } catch {
+      return "light";
+    }
   });
   useEffect(() => {
-    localStorage.setItem("forge-ui-theme", theme);
-    const query = matchMedia("(prefers-color-scheme: dark)");
-    const update = () => {
-      document.documentElement.dataset.theme =
-        theme === "system" ? (query.matches ? "dark" : "light") : theme;
-    };
-    update();
-    query.addEventListener("change", update);
-    return () => query.removeEventListener("change", update);
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem("forge-ui-theme", theme);
+    } catch {
+      // A blocked browser store still permits theme changes for this page.
+    }
   }, [theme]);
   return { theme, setTheme };
 }
 
-function Health({ root, request }: { root: string; request: OverviewRequest }) {
-  const resource = request.resource;
-  const doctor = resource.state === "ready" ? resource.value.doctor : undefined;
-  const doctorStatus = resource.state === "loading" ? "正在读取…" : "读取失败";
-  return (
-    <details class="health">
-      <summary>
-        <Activity size={16} aria-hidden="true" />
-        <span>Doctor</span>
-        {doctor ? <State state={doctor.status} /> : <small>{doctorStatus}</small>}
-        {resource.state === "ready" && resource.updateError && (
-          <small class="health-update-error">更新失败</small>
-        )}
-        <ChevronDown size={14} aria-hidden="true" />
-      </summary>
-      <div class="health-details" role="region" aria-label="Doctor" tabIndex={0}>
-        <p class="instance-path mono">{root}</p>
-        <ResourceView {...request}>
-          {({ doctor }) => (
-            <>
-              <p>{doctor.scope}</p>
-              <time dateTime={doctor.checked_at} title={doctor.checked_at}>
-                {timestamp(doctor.checked_at)}
-              </time>
-              {doctor.issues.length > 0 ? (
-                <ul>
-                  {doctor.issues.map((issue, index) => (
-                    <li key={index}>
-                      <code>{issue.check}</code> {issue.message}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p>
-                  {doctor.status === "unknown" || doctor.status === "unavailable"
-                    ? "没有可用的检查结果。"
-                    : "没有发现问题。"}
-                </p>
-              )}
-            </>
-          )}
-        </ResourceView>
-      </div>
-    </details>
-  );
-}
-
 export interface TopBarProps {
-  instance?: Instance;
-  instances?: Instance[];
-  selectInstance: (id: string) => void;
-  isTask: boolean;
+  instanceId?: string;
+  instanceName?: string;
+  taskId?: string;
+  taskTitle?: string;
   isCost: boolean;
   connection: Connection;
   theme: Theme;
   setTheme: (theme: Theme) => void;
-  overview?: OverviewRequest;
+  freshness?: Freshness[];
+  updateFailed?: boolean;
+  pending?: boolean;
+  retry: () => void;
 }
 
-const platform = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform;
-const quickJumpShortcut = /Mac|iPhone|iPad|iPod|iOS/i.test(platform || navigator.userAgent) ? "⌘K" : "Ctrl+K";
-
-/** Display instance navigation, registration health and display controls on every route. */
 export function TopBar({
-  instance,
-  instances,
-  selectInstance,
-  isTask,
+  instanceId,
+  instanceName,
+  taskId,
+  taskTitle,
   isCost,
   connection,
   theme,
   setTheme,
-  overview,
+  freshness,
+  updateFailed,
+  pending,
+  retry,
   openQuickJump,
 }: TopBarProps & { openQuickJump: (trigger: HTMLButtonElement) => void }) {
   return (
-    <header class="masthead">
-      <div class="masthead-inner">
-        <div class="header-navigation">
-          <a
-            class="wordmark"
-            href={instance ? instanceHref(instance.id) : "/"}
-            aria-label="Forge Observatory"
-          >
-            <span class="brand-icon">
-              <Blocks size={19} aria-hidden="true" />
+    <header className="masthead">
+      <div className="masthead-inner">
+        <div className="header-navigation">
+          <a className="wordmark" href="/" aria-label="Forge Observatory">
+            <span className="brand-icon">
+              <Blocks size={19} />
             </span>
-            <span class="wordmark-label">
+            <span className="wordmark-label">
               Forge <strong>Observatory</strong>
             </span>
           </a>
-          <div class="instance-picker">
-            <label class="visually-hidden" for="instance-select">
+          <nav className="breadcrumbs" aria-label="工作台路径">
+            <a href="/" aria-current={!instanceId ? "page" : undefined}>
               工作台
-            </label>
-            <div class="select-shell">
-              <select
-                id="instance-select"
-                value={instance?.id ?? ""}
-                onChange={(event) => selectInstance(event.currentTarget.value)}
-              >
-                <option value="" disabled>
-                  {instances?.length ? "选择工作台" : "无登记实例"}
-                </option>
-                {instances?.map((entry) => (
-                  <option value={entry.id} key={entry.id}>
-                    {entry.name}
-                    {entry.online === false ? "（离线）" : ""}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown size={14} aria-hidden="true" />
-            </div>
-          </div>
-          {instance && (
-            <nav class="instance-links" aria-label="工作台页面">
-              <a href={instanceHref(instance.id)} aria-current={!isTask && !isCost ? "page" : undefined}>
-                总览
-              </a>
-              <a href={costHref(instance.id)} aria-current={isCost ? "page" : undefined}>
+            </a>
+            {instanceId && (
+              <>
+                <span aria-hidden="true">/</span>
+                <a href={instanceHref(instanceId)} aria-current={!taskId && !isCost ? "page" : undefined}>
+                  {instanceName || instanceId}
+                </a>
+              </>
+            )}
+            {instanceId && taskId && (
+              <>
+                <span aria-hidden="true">/</span>
+                <a href={taskHref(instanceId, taskId)} aria-current="page">
+                  {taskTitle || taskId}
+                </a>
+              </>
+            )}
+          </nav>
+          {instanceId && (
+            <nav className="instance-links">
+              <a href={costHref(instanceId)} aria-current={isCost ? "page" : undefined}>
                 成本与返工
               </a>
             </nav>
           )}
         </div>
-        <div class="header-controls">
-          {instance && (
-            <div class="instance-meta">
-              <span
-                class="state"
-                data-state={
-                  instance.online === true ? "healthy" : instance.online === false ? "unavailable" : "unknown"
-                }
-              >
-                <i />
-                {instance.online === true ? "在线" : instance.online === false ? "离线" : "状态未知"}
-              </span>
-              <span class="mono" title={instance.kit_version ? `Kit ${instance.kit_version}` : undefined}>
-                <span class="instance-version-prefix">Kit </span>
-                {instance.kit_version || "版本未知"}
-              </span>
-            </div>
-          )}
-          {instance && overview && <Health root={instance.root} request={overview} />}
+        <div className="header-controls">
           <span
-            class="connection"
+            className="connection"
             data-connection={connection}
             role="status"
             title={connectionLabels[connection]}
             aria-label={connectionLabels[connection]}
           >
             <i aria-hidden="true" />
-            <span class="visually-hidden">{connectionLabels[connection]}</span>
+            <span>{connectionLabels[connection]}</span>
           </span>
-          {connection === "closed" && (
-            <button class="reconnect" type="button" title="重新连接" onClick={() => location.reload()}>
-              <RotateCw size={13} aria-hidden="true" />
-              <span>重新连接</span>
-            </button>
-          )}
-          <a class="control docs-link" href="/docs/" target="_blank" rel="noopener noreferrer">
+          <span
+            className="freshness-status"
+            data-state={
+              updateFailed
+                ? "error"
+                : pending || freshness?.some((item) => item.refreshing)
+                  ? "refreshing"
+                  : freshness?.some((item) => item.stale)
+                    ? "stale"
+                    : undefined
+            }
+            role="status"
+          >
+            {updateFailed
+              ? "更新失败"
+              : pending || freshness?.some((item) => item.refreshing)
+                ? "正在刷新"
+                : freshness?.some((item) => item.stale)
+                  ? "待刷新"
+                  : freshness?.length
+                    ? freshness.every((item) => item.refreshed_at)
+                      ? timestamp(freshness.map((item) => item.refreshed_at).sort()[0])
+                      : "尚未刷新"
+                    : "刷新状态未知"}
+          </span>
+          <Button title="重新读取" aria-label="重新读取" onClick={retry}>
+            <RotateCw size={14} />
+          </Button>
+          {connection === "closed" && <Button onClick={() => location.reload()}>重新连接</Button>}
+          <a className="control docs-link" href="/docs/" target="_blank" rel="noopener noreferrer">
             文档
           </a>
-          <label class="theme-control" title="显示主题">
-            <Monitor size={16} aria-hidden="true" />
-            <select
-              aria-label="显示主题"
-              value={theme}
-              onChange={(event) => setTheme(event.currentTarget.value as Theme)}
-            >
-              <option value="system">跟随系统</option>
-              <option value="light">浅色</option>
-              <option value="dark">深色</option>
-            </select>
-            <ChevronDown size={14} aria-hidden="true" />
-          </label>
-          <button
-            class="control quick-jump-trigger"
-            type="button"
+          <Button
+            className="theme-toggle"
+            aria-label="显示主题"
+            aria-pressed={theme === "dark"}
+            title={theme === "light" ? "切换深色" : "切换浅色"}
+            onClick={() => setTheme(theme === "light" ? "dark" : "light")}
+          >
+            <Monitor size={16} />
+            {theme === "light" ? "浅色" : "深色"}
+          </Button>
+          <Button
+            className="quick-jump-trigger"
             aria-label="快速跳转"
-            aria-haspopup="dialog"
-            title={`快速跳转 (${quickJumpShortcut})`}
             onClick={(event) => openQuickJump(event.currentTarget)}
           >
-            <Search size={14} aria-hidden="true" />
-            <kbd>{quickJumpShortcut}</kbd>
-          </button>
+            <Search size={16} />
+            <span>快速跳转</span>
+            <kbd>{/Mac|iPhone|iPad|iPod/i.test(navigator.userAgent) ? "⌘K" : "Ctrl+K"}</kbd>
+          </Button>
         </div>
       </div>
     </header>

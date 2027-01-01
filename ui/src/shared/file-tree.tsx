@@ -1,6 +1,7 @@
+import { useInteractionPosition, useInteractionState } from "../interaction-state";
 import { ChevronDown, ChevronRight, File, Folder, FolderOpen } from "../icons";
-import type { ComponentChildren } from "preact";
-import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import type { ComponentPropsWithoutRef, ReactNode } from "react";
+import { useLayoutEffect } from "react";
 import { Empty } from "../components";
 import type { ArtifactNode, ArtifactScope, ArtifactTree } from "../contracts";
 
@@ -38,11 +39,12 @@ export function fileAncestors(target: FileSelection<string>): string[] {
 }
 
 interface BranchProps<Scope extends string> {
+  identity: string;
   expanded: ReadonlySet<string>;
   toggle: (key: string) => void;
   selected?: FileSelection<Scope>;
   select: (file: FileSelection<Scope>) => void;
-  renderFile?: (node: ArtifactNode) => ComponentChildren;
+  renderFile?: (node: ArtifactNode) => ReactNode;
 }
 
 function FolderBranch<Scope extends string>({
@@ -59,12 +61,22 @@ function FolderBranch<Scope extends string>({
   nodes: ArtifactNode[];
 }) {
   const key = directoryKey(scope, path);
+  const focus = useInteractionPosition<HTMLButtonElement>(
+    JSON.stringify(["file-tree.folder", branch.identity, scope, path]),
+    "focus",
+  );
   const open = branch.expanded.has(key);
   const Chevron = open ? ChevronDown : ChevronRight;
   const Icon = open ? FolderOpen : Folder;
   return (
     <>
-      <button type="button" class="file-folder" aria-expanded={open} onClick={() => branch.toggle(key)}>
+      <button
+        ref={focus}
+        type="button"
+        className="file-folder"
+        aria-expanded={open}
+        onClick={() => branch.toggle(key)}
+      >
         <Chevron size={13} aria-hidden="true" />
         <Icon size={16} aria-hidden="true" />
         {name}
@@ -73,7 +85,7 @@ function FolderBranch<Scope extends string>({
         (nodes.length === 0 ? (
           <Empty>这一组没有可浏览的文件。</Empty>
         ) : (
-          <ul class="file-tree">
+          <ul className="file-tree">
             {sortFileNodes(nodes).map((node) => (
               <li key={`${node.kind}:${node.path}`}>
                 {node.kind === "directory" ? (
@@ -85,8 +97,9 @@ function FolderBranch<Scope extends string>({
                     nodes={node.children ?? []}
                   />
                 ) : (
-                  <button
-                    class="file-node"
+                  <FileButton
+                    stateKey={JSON.stringify(["file-tree.file", branch.identity, scope, node.path])}
+                    className="file-node"
                     type="button"
                     title={node.path}
                     aria-pressed={branch.selected?.scope === scope && branch.selected.path === node.path}
@@ -94,7 +107,7 @@ function FolderBranch<Scope extends string>({
                   >
                     <File size={16} aria-hidden="true" />
                     {branch.renderFile ? branch.renderFile(node) : node.name}
-                  </button>
+                  </FileButton>
                 )}
               </li>
             ))}
@@ -102,6 +115,11 @@ function FolderBranch<Scope extends string>({
         ))}
     </>
   );
+}
+
+function FileButton({ stateKey, ...props }: ComponentPropsWithoutRef<"button"> & { stateKey: string }) {
+  const focus = useInteractionPosition<HTMLButtonElement>(stateKey, "focus");
+  return <button {...props} ref={focus} />;
 }
 
 type TreeSelection<Scope extends string> = Pick<BranchProps<Scope>, "selected" | "select"> & {
@@ -146,25 +164,31 @@ function FileTreeRoots<Scope extends string>({
   label: string;
   renderFile?: BranchProps<Scope>["renderFile"];
 }) {
-  const [state, setState] = useState(() => ({
+  const [state, setState] = useInteractionState(`file-tree.${label}`, () => ({
     target,
     expanded: new Set([
       ...roots.map(({ scope }) => directoryKey(scope, "")),
       ...(target ? fileAncestors(target) : []),
     ]),
   }));
-  if (state.target !== target) {
+  if (state.target?.scope !== target?.scope || state.target?.path !== target?.path) {
     const expanded = new Set([...state.expanded, ...(target ? fileAncestors(target) : [])]);
     setState({ target, expanded });
   }
-  const nav = useRef<HTMLElement>(null);
+  const identity = JSON.stringify([label, roots.map(({ name }) => name), filter]);
+  const nav = useInteractionPosition<HTMLElement>(JSON.stringify(["file-tree", identity]));
+  const [scrolledTarget, setScrolledTarget] = useInteractionState<string>(`file-tree.located.${identity}`);
   useLayoutEffect(() => {
     if (!nav.current || !target || selected?.scope !== target.scope || selected.path !== target.path) return;
+    const key = JSON.stringify([identity, target.scope, target.path]);
+    if (scrolledTarget === key) return;
     nav.current
       .querySelector<HTMLButtonElement>('.file-node[aria-pressed="true"]')
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [target, selected]);
+    setScrolledTarget(key);
+  }, [identity, target, selected, scrolledTarget, setScrolledTarget]);
   const branch: BranchProps<Scope> = {
+    identity,
     expanded: state.expanded,
     toggle: (key) => {
       setState((previous) => {
@@ -181,7 +205,7 @@ function FileTreeRoots<Scope extends string>({
 
   return (
     <nav ref={nav} aria-label={label} tabIndex={0}>
-      <ul class="file-tree">
+      <ul className="file-tree">
         {roots
           .filter(({ scope }) => filter === "all" || filter === scope)
           .map(({ scope, name, nodes }) => (

@@ -65,8 +65,8 @@ export async function checkSpecTargets(
     await page.goto(fixture.origin + taskHref("alpha", task));
     await page.getByRole("heading", { name: task, ...exact }).waitFor();
     await page
-      .locator('nav[aria-label="四阶段门禁进度"]')
-      .getByRole("button", { name: /Grill \/ Spec/ })
+      .getByRole("navigation", { name: "工作流五节点" })
+      .getByRole("button", { name: /Spec & Freeze/ })
       .click();
     const before = traffic.paths.length;
     const path = taskPath("alpha", task) + "/artifact";
@@ -74,7 +74,7 @@ export async function checkSpecTargets(
       await requestAfter(
         page,
         path,
-        () => button(page, "查看规格文件").click(),
+        () => page.getByRole("button", { name: /规格文件/ }).click(),
         (q) => q.get("scope") === "spec" && q.get("path") === filename,
       );
       await waitText(page, filename + " chosen fixture");
@@ -82,7 +82,7 @@ export async function checkSpecTargets(
       expect(await page.getByText("Wrong scope fixture", exact).count()).toBe(0);
       expect(await page.getByText("Lower priority fixture", exact).count()).toBe(0);
     } else {
-      await button(page, "查看规格文件").click();
+      await page.getByRole("button", { name: /规格文件/ }).click();
       await waitText(page, "选择一个文件查看内容。");
       const tree = page.getByRole("navigation", { name: "任务文件", ...exact });
       await tree.getByRole("button", { name: "specs/", ...exact }).waitFor();
@@ -92,7 +92,10 @@ export async function checkSpecTargets(
     await page.waitForURL("**?tab=artifacts");
     if (task === primaryTask) {
       await page.getByRole("tab", { name: "门禁与进展", ...exact }).click();
-      await button(page, "规格文件").first().click();
+      await page
+        .getByRole("button", { name: /规格文件/ })
+        .first()
+        .click();
       await waitText(page, filename + " chosen fixture");
     }
   }
@@ -130,7 +133,7 @@ export async function checkEventTargets(
   const snapshot = () => ledger.db.query("SELECT * FROM events ORDER BY seq").all();
   const event = ledger.db
     .query<{ seq: number }, [string]>(
-      "SELECT seq FROM events WHERE task_id = ? AND event_type = 'BLOCKER_OPENED'",
+      "SELECT seq FROM events WHERE task_id = ? AND event_type = 'SPEC_FROZEN'",
     )
     .get(primaryTask)!;
   await page.goto(fixture.origin + taskHref("alpha") + "?tab=artifacts");
@@ -164,15 +167,12 @@ export async function checkEventTargets(
     ),
   ).toBe(true);
 
-  const targetRow = page
-    .locator(".timeline-list > li")
-    .filter({ has: page.getByText("#" + event.seq, exact) });
+  const targetRow = page.locator("#workflow-spec");
   async function jump() {
     await page.getByRole("tab", { name: "门禁与进展", ...exact }).click();
-    await page.getByRole("combobox", { name: "里程碑类型", ...exact }).selectOption("BLOCKER_OPENED");
     return eventRequest(
       page,
-      () => targetRow.getByRole("button", { name: "原始事件", ...exact }).click(),
+      () => targetRow.getByRole("button", { name: new RegExp(`#${event.seq}\\b`) }).click(),
       (q) =>
         q.get("limit") === "1" && q.get("cursor") === String(event.seq + 1) && !q.has("q") && !q.has("type"),
     );

@@ -1,5 +1,6 @@
-import { h, render } from "preact";
-import { useState } from "preact/hooks";
+import { createElement, useState } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
 import * as icons from "../../ui/src/icons";
 import baseline from "../fixtures/observatory-icons-v0121.json";
 import { SpecRunViewer } from "../../ui/src/modules/task-dig";
@@ -66,18 +67,26 @@ const contracts = {
 };
 Object.assign(globalThis, { browserComponentContracts: contracts });
 const preview = Reflect.get(globalThis, "markdownComponentFixture") as { text: string; markdown?: unknown };
-render(<ComponentFixture preview={preview} />, document.querySelector("#components")!);
+const root = createRoot(document.querySelector("#components")!);
+flushSync(() => root.render(<ComponentFixture preview={preview} />));
 Object.assign(globalThis, {
   renderIconFixture() {
     // Render only when the icon contract test asks for it, outside the visual fixtures.
     const host = document.body.appendChild(document.createElement("div"));
-    render(
-      Object.keys(baseline.svgHashes).map((name) => (
-        <section data-fixture-icon={name}>
-          {baseline.props.map((props) => h(icons[name as keyof typeof icons], props))}
-        </section>
-      )),
-      host,
+    const iconRoot = createRoot(host);
+    flushSync(() =>
+      iconRoot.render(
+        Object.keys(baseline.svgHashes).map((name) => (
+          <section data-fixture-icon={name}>
+            {baseline.props.map(({ class: legacyClass, ...props }) =>
+              createElement(icons[name as keyof typeof icons], {
+                ...props,
+                className: props.className ?? legacyClass,
+              }),
+            )}
+          </section>
+        )),
+      ),
     );
   },
 });

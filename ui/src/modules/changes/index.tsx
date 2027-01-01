@@ -1,5 +1,6 @@
+import { useInteractionPosition, useInteractionState } from "../../interaction-state";
 import { GitBranch, RotateCw, Search } from "../../icons";
-import { useLayoutEffect, useState } from "preact/hooks";
+import { useLayoutEffect } from "react";
 import { taskApi } from "../../client";
 import { Empty, ResourceView } from "../../components";
 import type { ChangeList } from "../../contracts";
@@ -22,13 +23,13 @@ type Filter = (typeof filters)[number][0];
 
 function ChangeRefresh({ stale, refresh }: { stale: boolean; refresh: () => void }) {
   return (
-    <div class="change-refresh">
+    <div className="change-refresh">
       {stale && (
-        <span class="warning-note" role="status">
+        <span className="warning-note" role="status">
           变更数据待刷新
         </span>
       )}
-      <button class="control" type="button" onClick={refresh}>
+      <button className="control" type="button" onClick={refresh}>
         <RotateCw size={15} aria-hidden="true" />
         刷新变更
       </button>
@@ -48,13 +49,13 @@ function RepoPicker({
   if (!repo) return null;
   const branch = list.repos.find((row) => row.repo === repo)?.branch;
   return (
-    <label class="change-repo">
+    <label className="change-repo">
       <GitBranch size={15} aria-hidden="true" />
       {list.repos.length === 1 ? (
-        <span class="mono">{repo}</span>
+        <span className="mono">{repo}</span>
       ) : (
         <select
-          class="control mono"
+          className="control mono"
           aria-label="仓库"
           value={repo}
           onChange={(event) => select(event.currentTarget.value)}
@@ -67,7 +68,7 @@ function RepoPicker({
         </select>
       )}
       {branch && (
-        <span class="change-branch mono" title={branch}>
+        <span className="change-branch mono" title={branch}>
           {branch}
         </span>
       )}
@@ -105,9 +106,9 @@ function ScopeControls({
   return (
     <>
       <RepoPicker list={list} repo={repo} select={(repo) => selectScope({ repo, mode: "range" })} />
-      <div class="change-scope-buttons" role="group" aria-label="比较范围">
+      <div className="change-scope-buttons" role="group" aria-label="比较范围">
         <button
-          class="control"
+          className="control"
           type="button"
           aria-pressed={mode === "range"}
           onClick={() => selectScope({ repo, mode: "range" })}
@@ -115,7 +116,7 @@ function ScopeControls({
           完整变更
         </button>
         <select
-          class="control"
+          className="control"
           aria-label="单提交"
           value={mode === "commit" ? (commit ?? "") : ""}
           disabled={!commits.length}
@@ -134,7 +135,7 @@ function ScopeControls({
           ))}
         </select>
         <button
-          class="control"
+          className="control"
           type="button"
           aria-pressed={mode === "working"}
           title={working_unavailable_reason ?? undefined}
@@ -145,7 +146,7 @@ function ScopeControls({
         </button>
       </div>
       {comparison && !working_available && (
-        <p class="warning-note">{working_unavailable_reason ?? "当前挂载没有可比较的工作区。"}</p>
+        <p className="warning-note">{working_unavailable_reason ?? "当前挂载没有可比较的工作区。"}</p>
       )}
     </>
   );
@@ -162,9 +163,10 @@ function ChangeBrowser({
   initialPath?: string;
   patchVersion: number;
 }) {
-  const [filter, setFilter] = useState<Filter>("all");
-  const [search, setSearch] = useState("");
-  const [selectedPath, setPath] = useState(initialPath);
+  const searchFocus = useInteractionPosition<HTMLInputElement>("changes.search", "focus");
+  const [filter, setFilter] = useInteractionState<Filter>("changes.filter", "all");
+  const [search, setSearch] = useInteractionState("changes.search", "");
+  const [selectedPath, setPath] = useInteractionState("changes.path", initialPath);
   const { selected, files } = list;
   const path = list.available && files.some((file) => file.path === selectedPath) ? selectedPath : undefined;
   useLayoutEffect(() => {
@@ -173,7 +175,7 @@ function ChangeBrowser({
   const missingTarget =
     list.available && !path && initialPath && !files.some((file) => file.path === initialPath);
   const missingNote = missingTarget && (
-    <p class="warning-note" role="status">
+    <p className="warning-note" role="status">
       当前变更范围内没有目标文件 <code>{initialPath}</code>。
     </p>
   );
@@ -192,23 +194,24 @@ function ChangeBrowser({
       (!term || file.path.toLowerCase().includes(term) || file.old_path?.toLowerCase().includes(term)),
   );
   return (
-    <div class="change-browser">
-      <aside class="change-sidebar">
-        <label class="control search">
+    <div className="change-browser">
+      <aside className="change-sidebar">
+        <label className="control search">
           <Search size={16} aria-hidden="true" />
           <input
             type="search"
             data-main-search
+            ref={searchFocus}
             aria-label="搜索文件"
             placeholder="搜索文件"
             value={search}
-            onInput={(event) => setSearch(event.currentTarget.value)}
+            onChange={(event) => setSearch(event.currentTarget.value)}
           />
         </label>
-        <div class="change-filters" role="group" aria-label="变更文件筛选">
+        <div className="change-filters" role="group" aria-label="变更文件筛选">
           {filters.map(([value, label]) => (
             <button
-              class="control"
+              className="control"
               type="button"
               aria-pressed={filter === value}
               key={value}
@@ -224,7 +227,7 @@ function ChangeBrowser({
           <Empty>没有符合筛选条件的文件。</Empty>
         )}
       </aside>
-      <div class="change-detail">
+      <div className="change-detail">
         {missingNote}
         {path ? (
           <DiffPreview base={base} path={path} selection={selected} revision={patchVersion} />
@@ -258,8 +261,8 @@ function ChangeComparison({
     connectionRevision,
   );
   return (
-    <div class="git-viewer">
-      <div class="change-scope">
+    <div className="git-viewer">
+      <div className="change-scope">
         {state.controls && (
           <ScopeControls list={state.controls} scope={state.scope} selectScope={state.selectScope} />
         )}
@@ -280,10 +283,10 @@ function ChangeComparison({
             <>
               <ObservationWarnings warnings={list.warnings} />
               {needsCommit && state.scopeVersion === 0 && (
-                <p class="warning-note">选择单提交后可查看文件差异。</p>
+                <p className="warning-note">选择单提交后可查看文件差异。</p>
               )}
               {selected && list.available && (
-                <p class="change-totals">
+                <p className="change-totals">
                   <strong>{totals.files}</strong> 个文件
                   <ChangeCounts added={totals.added} deleted={totals.deleted} />
                 </p>
@@ -306,7 +309,7 @@ function ChangeComparison({
 /** Keep the comparison selectors, directory, and selected patch in the active workspace. */
 export function ChangesWorkspace({ target, open, taskId, ...props }: ModuleProps) {
   const diffTarget = target?.kind === "diff" ? target : undefined;
-  const [jump, setJump] = useState({ target: diffTarget, version: 0 });
+  const [jump, setJump] = useInteractionState("changes.jump", { target: diffTarget, version: 0 });
   const version = jump.target === diffTarget ? jump.version : jump.version + 1;
   if (jump.target !== diffTarget) setJump({ target: diffTarget, version });
   return open && taskId ? (

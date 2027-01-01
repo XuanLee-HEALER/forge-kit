@@ -33,31 +33,44 @@ test("PC09 Observatory updates real phase history and clears it on ordinary task
           expect(response.status).toBe(200);
           return response.json();
         };
-        const phase = page
-          .locator("details")
-          .filter({ has: page.locator("summary", { hasText: "Phase · 阶段" }) });
-        const summary = phase.locator("summary");
+        const currentPhase = async () => {
+          const expected = task.phaseJson("status");
+          // The compatibility endpoint materializes independently from the workflow projection.
+          for (let attempt = 0; attempt < 100; attempt++) {
+            const observed = (await detail()).phase;
+            if (Bun.deepEquals(observed, expected)) return observed;
+            await Bun.sleep(100);
+          }
+          const observed = (await detail()).phase;
+          expect(observed).toEqual(expected);
+          return observed;
+        };
+        const phase = page.getByRole("region", { name: "Phases & Checkpoints", exact: true });
         const show = async (pattern: RegExp) => {
-          await summary.filter({ hasText: pattern }).waitFor({ state: "visible" });
+          await phase
+            .locator(".pipeline-line")
+            .filter({ hasText: pattern })
+            .first()
+            .waitFor({ state: "visible" });
         };
 
         expect(await detail()).not.toHaveProperty("phase");
         expect(await detail(plain.id)).not.toHaveProperty("phase");
         const response = await page.goto(origin + taskHref(instance, task.id));
         expect(response?.status()).toBe(200);
-        await page.getByRole("heading", { name: "门禁矩阵" }).waitFor();
-        expect(await phase.count()).toBe(0);
+        await phase.getByText("无阶段记录或历史未知", { exact: true }).waitFor();
+        expect(await phase.getByRole("heading", { name: "Checkpoints", exact: true }).count()).toBe(0);
 
         task.start("first");
         await show(/first.*ACTIVE/);
-        expect((await detail()).phase).toEqual(task.phaseJson("status"));
+        expect(await currentPhase()).toEqual(task.phaseJson("status"));
 
         const head = f.primary.commit("first.txt");
         task.review();
         expect(task.verify(f.primary, "--stage", "test").code).toBe(0);
         task.checkpoint();
         await show(/first.*CHECKPOINTED/);
-        expect((await detail()).phase).toEqual(task.phaseJson("status"));
+        expect(await currentPhase()).toEqual(task.phaseJson("status"));
         await phase.getByText(head, { exact: true }).first().waitFor();
         await phase.getByText("有效签收", { exact: false }).first().waitFor();
 
@@ -72,7 +85,7 @@ test("PC09 Observatory updates real phase history and clears it on ordinary task
           "--invalidate-checkpoints",
         );
         await show(/second.*ACTIVE/);
-        const current = (await detail()).phase;
+        const current = await currentPhase();
         expect(current).toEqual(task.phaseJson("status"));
         expect(current.targets).toContainEqual(
           expect.objectContaining({
@@ -95,7 +108,9 @@ test("PC09 Observatory updates real phase history and clears it on ordinary task
           );
         await navigate(plain.id);
         await page.getByRole("heading", { name: plain.id, exact: true }).waitFor();
-        await phase.waitFor({ state: "detached" });
+        await phase.getByText("无阶段记录或历史未知", { exact: true }).waitFor();
+        expect(await phase.getByText("New direction", { exact: false }).count()).toBe(0);
+        expect(await phase.getByText(head, { exact: true }).count()).toBe(0);
         expect(await detail(plain.id)).not.toHaveProperty("phase");
         await navigate(task.id);
         await show(/second.*ACTIVE/);

@@ -83,7 +83,7 @@ export function snapshotProxy(upstream: string) {
   const responseHolds = new Map<string, ResponseHold>();
   const transforms = new Map<string, NonNullable<Rule["transform"]>>();
   const pending = new Set<Rule>();
-  const streams = new Set<AbortController>();
+  const streams = new Map<AbortController, string>();
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -103,7 +103,7 @@ export function snapshotProxy(upstream: string) {
         await rule.release.promise;
       }
       const controller = new AbortController();
-      if (sse) streams.add(controller);
+      if (sse) streams.set(controller, path);
       try {
         const response = await fetch(upstream + path, {
           proxy: "",
@@ -212,9 +212,12 @@ export function snapshotProxy(upstream: string) {
         },
       };
     },
-    disconnect() {
-      for (const controller of streams) controller.abort();
-      streams.clear();
+    disconnect(path?: string) {
+      for (const [controller, streamPath] of streams) {
+        if (path && streamPath !== path) continue;
+        controller.abort();
+        streams.delete(controller);
+      }
     },
     async close() {
       for (const rule of pending) rule.release.resolve();
@@ -272,13 +275,15 @@ export async function installSnapshotTrace(page: Page, markers: string[]) {
     const capture = (signal: string) => {
       const workspace = document.querySelector("main.workspace");
       if (!workspace) return;
-      const pane = workspace.querySelector(".task-heading, .cost-page, .module-stack, .landing");
+      const pane = workspace.querySelector(".pipeline-header, .cost-page, .telemetry-page, .landing");
       const targets = Array.from(
         workspace.querySelectorAll(
-          "h1, h2, .module-stack a, .session-id, [role=tabpanel], .cost-sections, [role=alert]",
+          "h1, h2, .telemetry-page a, .session-id, [role=tabpanel]:not([hidden]), .cost-sections, [role=alert]",
         ),
       );
-      const lines = targets.map((target) => target.textContent ?? "");
+      const lines = [...targets, ...document.querySelectorAll('.breadcrumbs [aria-current="page"]')].map(
+        (target) => target.textContent ?? "",
+      );
       const texts = visibleMarkers.filter((marker) => lines.some((line) => line.includes(marker)));
       trace.frames.push({
         signal,

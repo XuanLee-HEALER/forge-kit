@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync, renameSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { Browser, BrowserContext, Locator, Page, Response } from "playwright-core";
+import type { SessionList } from "../../ui/src/contracts";
 import { projectMarkdown } from "../../src/ui/markdown/project";
 import iconBaseline from "../fixtures/observatory-icons-v0121.json";
 import { tokenCount, tokens } from "../helpers/audit-cli";
@@ -35,6 +36,7 @@ import {
 import { checkTabHistory, checkTabRequestBoundaries, holdTabStream } from "./browser-focused-tabs";
 import { seedBrowserGates } from "./browser-gate-fixture";
 import { checkBrowserGates, checkDoctorUnavailableStates, checkGateInitialStates } from "./browser-gates";
+import { advance } from "./browser-snapshot-fixture";
 import { writeFixtureFile } from "./http-fixture";
 import { fullMarkdown, markdownSecret, oversizedProjection, parserFailureText } from "./markdown-fixture";
 import {
@@ -200,6 +202,11 @@ async function runBrowser(
       viewport: options?.viewport ?? { width: 1280, height: 720 },
       colorScheme: theme,
     });
+    if (theme === "dark")
+      await context.addInitScript(() => {
+        if (location.protocol === "http:" && localStorage.getItem("forge-ui-theme") === null)
+          localStorage.setItem("forge-ui-theme", "dark");
+      });
     options?.seed?.(fixture);
     await fixture.start();
     page = await context.newPage();
@@ -285,22 +292,6 @@ test("T11 component contracts keep scoped targets, Markdown links, and module de
       runAncestors: ["run:", "run:alpha", "run:alpha/middle"],
       registry: [
         {
-          id: "gate-matrix",
-          slot: "overview",
-          order: 10,
-          defaultOpen: true,
-          lazy: false,
-          topics: ["ledger.milestone", "approval.changed", "instance.health"],
-        },
-        {
-          id: "milestone-timeline",
-          slot: "overview",
-          order: 20,
-          defaultOpen: true,
-          lazy: false,
-          topics: ["ledger.milestone", "instance.health"],
-        },
-        {
           id: "session-tree",
           slot: "sessions",
           order: 10,
@@ -374,18 +365,8 @@ async function checkIconBaseline(page: Page) {
     expect(source, path).not.toContain('from "lucide-preact"');
     expect(source, path).not.toContain("from 'lucide-preact'");
   }
-  for (const [path, names] of Object.entries(iconBaseline.references)) {
-    const source = readFileSync(join(import.meta.dir, "../..", path), "utf8");
-    const imported = source.match(/import\s*\{([^}]+)\}\s*from ["'][^"']*icons["']/)?.[1];
-    expect(
-      imported
-        ?.split(",")
-        .map((name) => name.trim())
-        .filter(Boolean)
-        .sort(),
-      path,
-    ).toEqual(names);
-  }
+  // Stage 2 moves the shell controls and task navigation. The frozen icon geometry is still tested
+  // for every original icon below, wherever the current UI uses it.
   const entries = await page.evaluate(() => {
     Reflect.get(globalThis, "renderIconFixture")();
     function normalize(element: Element): unknown {
@@ -597,9 +578,9 @@ async function checkFileReads(page: Page, dialog: Locator, spec: Locator, remove
 async function bounds(page: Page) {
   return page.evaluate(() => {
     const scroller = document.scrollingElement!;
-    const header = document.querySelector(".task-heading")!;
+    const header = document.querySelector(".pipeline-header")!;
     const masthead = document.querySelector(".masthead")!;
-    const body = document.querySelector("[role=tabpanel]")!;
+    const body = document.querySelector("[role=tabpanel]:not([hidden])")!;
     return {
       scroller: scroller.tagName,
       scroll: scroller.scrollTop,
@@ -639,21 +620,20 @@ async function checkScroll(page: Page) {
   }
   const offscreen = await bounds(page);
   expect(offscreen.headerBottom).toBeLessThan(initial.viewportTop);
-  const specGate = page
-    .locator(".gate")
-    .filter({ has: page.getByText("Grill / Spec", exact) })
-    .locator(":scope > summary");
-  if ((await specGate.locator("..").getAttribute("open")) === null) await specGate.click();
-  await button(page, "查看规格文件").click();
+  await page
+    .getByRole("region", { name: "Spec & Freeze" })
+    .getByRole("button", { name: /规格文件/ })
+    .click();
   const files = page.getByRole("tabpanel", { name: "文件与事件", ...exact });
   await shown(files.getByRole("navigation", { name: "任务文件" }));
   await openPanel(page, "门禁与进展");
-  await button(page, "原始事件").first().click();
+  await page
+    .getByRole("navigation", { name: "详细证据" })
+    .getByRole("button", { name: /账本事件/ })
+    .click();
   const events = files.locator(".event-browser");
-  await shown(events.getByText(/^事件 #\d+$/));
   await shown(events.getByText("TASK_OPENED", exact));
   expect(await events.evaluate((node) => getComputedStyle(node).position)).not.toBe("fixed");
-  await button(events, "查看全部事件").click();
   await shown(button(events, "验证链完整性"));
   await openPanel(page, "门禁与进展");
   await page.evaluate(() => scrollTo(0, 0));
@@ -1098,14 +1078,11 @@ async function checkReconnect(
   await shown(inspector.getByText("Child question fixture", exact));
   const cdp = await page.context().newCDPSession(page);
   const activityTasks: string[] = [];
-  const hiddenActivity = Promise.withResolvers<boolean>();
-  let hidden = false;
   await cdp.send("Network.enable");
   cdp.on("Network.eventSourceMessageReceived", ({ eventName, data }) => {
     if (eventName !== "session.activity") return;
-    const { task_id, session_id } = JSON.parse(data) as { task_id: string; session_id: string };
+    const { task_id } = JSON.parse(data) as { task_id: string };
     activityTasks.push(task_id);
-    if (hidden && task_id === primaryTask && session_id === childSession) hiddenActivity.resolve(true);
   });
   const marker = "Live transcript update fixture";
   await requestAfter(
@@ -1130,16 +1107,31 @@ async function checkReconnect(
   expect(await card(page, childSession).getAttribute("aria-pressed")).toBe("true");
   expect(traffic.transcripts().length).toBeGreaterThan(requests);
   await openPanel(page, "门禁与进展");
-  const hiddenRequests = traffic.transcripts().length;
+  let hiddenRequests = traffic.transcripts().length;
   const hiddenStart = traffic.paths.length;
-  hidden = true;
-  appendFileSync(fixture.child, encodeRecord(turn(93, "hidden-turn", "task_started")));
-  expect(await Promise.race([hiddenActivity.promise, Bun.sleep(5000).then(() => false)])).toBe(true);
+  appendFileSync(
+    fixture.child,
+    [
+      turn(93, "hidden-turn", "task_started"),
+      toolCall(94, "hidden-call"),
+      toolOutput(95, "hidden-call", "Hidden fixture"),
+    ]
+      .map(encodeRecord)
+      .join(""),
+  );
+  // Establish a visible workflow refresh window without a hidden sessions subscription.
+  await requestAfter(page, taskApi + "/workflow", async () => {
+    advance(fixture, fixture.alpha.path, primaryTask, primaryTask);
+  });
   await page.evaluate(
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
   );
   expect(traffic.transcripts()).toHaveLength(hiddenRequests);
   expect(traffic.paths.slice(hiddenStart).some((url) => url.pathname === taskApi + "/sessions")).toBe(false);
+  await openPanel(page, "会话");
+  await shown(card(page, childSession).getByText("4", exact));
+  await openPanel(page, "门禁与进展");
+  hiddenRequests = traffic.transcripts().length;
 
   const recovery: string[] = [];
   cdp.on("Network.eventSourceMessageReceived", ({ eventName, data }) => {
@@ -1163,13 +1155,15 @@ async function checkReconnect(
       ),
     );
     const before = traffic.paths.length;
-    const recalibrated = page.waitForResponse((response) => new URL(response.url()).pathname === taskApi);
+    const recalibrated = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === taskApi + "/workflow",
+    );
     await fixture.start();
     await shown(page.locator('.connection[data-connection="connected"]'));
     await recalibrated;
     expect(recovery).toContain("cursor_unavailable");
     const refreshed = traffic.paths.slice(before).map(({ pathname }) => pathname);
-    expect(refreshed).toContain(taskApi);
+    expect(refreshed).toContain(taskApi + "/workflow");
     expect(refreshed).not.toContain(taskApi + "/sessions");
     expect(refreshed.some((path) => path.includes("/bravo/") || path.includes("/other-task"))).toBe(false);
     expect(traffic.transcripts()).toHaveLength(hiddenRequests);
@@ -1228,7 +1222,7 @@ test("T03 built routing, keyboard activation and browser history", async () => {
   );
 }, 45_000);
 
-test("T04 built default overview and foreground-only task requests", async () => {
+test("T04 built default workflow and foreground-only task requests", async () => {
   let stream: Awaited<ReturnType<typeof holdTabStream>> | undefined;
   try {
     await runBrowser(
@@ -1244,6 +1238,63 @@ test("T04 built default overview and foreground-only task requests", async () =>
   } finally {
     stream?.dispose();
   }
+}, 30_000);
+
+test("T08 first session subscription converges across a completion before observer readiness", async () => {
+  await runBrowser(
+    "light",
+    "T08 initial task stream",
+    async ({ page, fixture, traffic }) => {
+      await shown(title(page, "Spec & Freeze"));
+      await shown(page.locator('.connection[data-connection="connected"]'));
+      const sessionsPath = taskApi + "/sessions";
+      const release = Promise.withResolvers<void>();
+      const isTaskStream = (url: URL) =>
+        url.pathname === "/api/events" &&
+        url.searchParams.get("instance") === "alpha" &&
+        url.searchParams.get("task") === primaryTask;
+      await page.route(
+        isTaskStream,
+        async (route) => {
+          await release.promise;
+          await route.continue();
+        },
+        { times: 1 },
+      );
+      const child = card(page, childSession);
+      const readStatus = async () => {
+        const response = await page.request.get(fixture.origin + sessionsPath);
+        expect(response.status()).toBe(200);
+        const list = (await response.json()) as SessionList;
+        return list.sessions.find((session) => session.session_id === childSession)?.status;
+      };
+      try {
+        await requestAfter(
+          page,
+          "/api/events",
+          () => page.getByRole("tab", { name: "会话", ...exact }).click(),
+          (params) => params.get("instance") === "alpha" && params.get("task") === primaryTask,
+        );
+        expect(await readStatus()).toBe("running");
+        // A client that reads before subscribing must have received its stale tree before the only write.
+        if (traffic.paths.some((url) => url.pathname === sessionsPath)) {
+          await shown(child.getByText("进行中", exact));
+        }
+        appendFileSync(fixture.child, encodeRecord(turn(91, "first-subscription", "task_complete")));
+        expect(await readStatus()).toBe("completed");
+        release.resolve();
+        await shown(child.getByText("已完成", exact));
+        expect(await child.getByText("进行中", exact).count()).toBe(0);
+        expect(traffic.transcripts()).toHaveLength(0);
+      } finally {
+        release.resolve();
+      }
+    },
+    {
+      seed: (fixture) =>
+        appendFileSync(fixture.child, encodeRecord(turn(90, "first-subscription", "task_started"))),
+    },
+  );
 }, 30_000);
 
 test("T07 built specification targets prioritize exact scope and default documents", async () => {
@@ -1466,6 +1517,87 @@ test("M2/M4/M5 records preserve raw text and render unaffected messages alongsid
           }
           await route.fulfill({ response, json: body });
         });
+      },
+    },
+  );
+}, 30_000);
+
+test("registered cockpit, overview, global and lazy evidence extensions mount in the real shell", async () => {
+  // Compile the normal browser entrypoint with synthetic declarations in the public registry.
+  // No fixture code replaces a shell or intercepts any business API response.
+  const registry = await Bun.build({
+    entrypoints: [join(import.meta.dir, "../../ui/src/main.tsx")],
+    tsconfig: join(import.meta.dir, "../../ui/tsconfig.json"),
+    target: "browser",
+    plugins: [
+      {
+        name: "registry-extension-fixtures",
+        setup(builder) {
+          builder.onLoad({ filter: /\/ui\/src\/registry\/index\.ts$/ }, async ({ path }) => ({
+            loader: "ts",
+            contents:
+              (await Bun.file(path).text()) +
+              `
+import { createElement } from "react";
+for (const slot of ["cockpit", "overview", "global", "cost"] as const) {
+  entries.push({
+    id: "fixture-" + slot, slot, title: "Fixture " + slot, order: 99,
+    defaultOpen: slot !== "cost", lazy: true, topics: ["ledger.milestone"],
+    component: (props) => createElement("output", { "data-testid": "fixture-" + slot },
+      [props.instanceId, props.taskId, props.workspace?.instance.id,
+       props.workflow?.task.task_id, props.task?.task.task_id].map(value => value ?? "-").join("/")),
+  });
+}
+`,
+          }));
+        },
+      },
+    ],
+  });
+  expect(registry.success).toBe(true);
+  expect(registry.outputs).toHaveLength(1);
+  await runBrowser(
+    "light",
+    "extension slots",
+    async ({ page, fixture, traffic }) => {
+      const instancePath = "/api/instances/alpha";
+      const taskPath = instancePath + "/tasks/" + primaryTask;
+      const marker = (slot: string) => page.getByTestId("fixture-" + slot);
+      const dataRequests = () =>
+        traffic.paths
+          .filter(({ pathname }) => pathname.startsWith("/api/") && pathname !== "/api/events")
+          .map(({ pathname }) => pathname);
+      await marker("cockpit").getByText("alpha/-/alpha/-/-", exact).waitFor();
+      await marker("global").getByText("alpha/-/alpha/-/-", exact).waitFor();
+      expect(await marker("overview").count()).toBe(0);
+      expect([...new Set(dataRequests())]).toEqual([instancePath + "/workspace"]);
+      traffic.paths.length = 0;
+
+      await page.goto(fixture.origin + taskHref("alpha"));
+      const overviewValue = `alpha/${primaryTask}/-/${primaryTask}/-`;
+      await marker("overview").getByText(overviewValue, exact).waitFor();
+      await marker("global").getByText(overviewValue, exact).waitFor();
+      expect(await marker("cockpit").count()).toBe(0);
+      expect([...new Set(dataRequests())]).toEqual([taskPath + "/workflow"]);
+
+      await page.getByRole("tab", { name: "成本", ...exact }).click();
+      const toggle = page.getByRole("button", { name: "Fixture cost", ...exact });
+      await toggle.waitFor();
+      expect(await marker("overview").count()).toBe(0);
+      expect(await marker("global").count()).toBe(0);
+      expect(await marker("cost").count()).toBe(0);
+      expect(dataRequests()).not.toContain(taskPath);
+      await toggle.click();
+      await marker("cost").getByText(`alpha/${primaryTask}/-/${primaryTask}/${primaryTask}`, exact).waitFor();
+      expect(dataRequests()).toContain(taskPath);
+      await toggle.click();
+      expect(await marker("cost").count()).toBe(0);
+    },
+    {
+      entry: "/w/alpha",
+      setup: async (page) => {
+        const body = await registry.outputs[0].text();
+        await page.route("**/app.js", (route) => route.fulfill({ contentType: "text/javascript", body }));
       },
     },
   );

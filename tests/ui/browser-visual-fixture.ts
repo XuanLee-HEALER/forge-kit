@@ -7,18 +7,17 @@ import type {
   FileDiff,
   Instance,
   InstanceCost,
-  Overview,
   Rework,
-  Stage,
   TaskCost,
-  TaskDetail,
 } from "../../ui/src/contracts";
+import type { ArchivedData, HomeData, Nodes, WorkspaceData } from "../../ui/src/telemetry/types";
+import type { WorkflowData } from "../../ui/src/pipeline/types";
 import { archiveTask, primaryTask } from "./browser-content";
 import { gatesTask, gatesTitle } from "./browser-gate-fixture";
 import { terminalFields, treeEvidence } from "./browser-tree-fixture";
 
 export const visualApi = "/api/instances";
-export const overviewApi = visualApi + "/alpha/overview";
+export const workspaceApi = visualApi + "/alpha/workspace";
 export const visualTaskApi = visualApi + "/alpha/tasks/" + primaryTask;
 export const patchFiles = [
   "src/reader.ts",
@@ -32,19 +31,19 @@ export const visualTreeChildren = {
   ended: "visual-tree-closed-child",
   archived: "visual-tree-archived-child",
 };
-export const stageTitles = ["Grill / Spec", "Review", "Verify", "Ship"];
-export const stageLabels = ["通过", "失败", "进行中", "证据不足"];
+export const stageTitles = ["Spec", "Phase", "Review", "Verify", "Ship"];
+export const stageLabels = ["pass", "warning", "fail", "in_progress", "unknown"];
+const nodes: Nodes = {
+  spec: "pass",
+  phase: "warning",
+  review: "fail",
+  verify: "in_progress",
+  ship: "unknown",
+};
 
 function safeInstance(instance: Instance): Instance {
   return { ...instance, root: "/fixtures/workbenches/" + instance.id, kit_version: currentVersion };
 }
-
-const stages: Stage[] = [
-  { id: "spec", state: "pass", missing: [], attachments: [] },
-  { id: "review", state: "fail", missing: ["重新记录候选版本的评审。"], attachments: [] },
-  { id: "verify", state: "in_progress", missing: ["等待 Chrome 测量。"], attachments: [] },
-  { id: "ship", state: "insufficient", missing: ["等候交付回执。"], attachments: [] },
-];
 
 const selection: NonNullable<ChangeList["selected"]> = {
   repo: ".",
@@ -132,28 +131,33 @@ function costReport(task: boolean, days: number): InstanceCost | TaskCost {
 /** Supply repeatable edge values while retaining the isolation service, task ledger, and real transcripts. */
 export async function visualData(page: Page, origin: string) {
   const state = {
-    doctor: "unknown" as Overview["doctor"]["status"],
+    doctor: "unknown",
     attention: true,
     longTitle: false,
     trees: false,
   };
-  await page.route(origin + visualApi, async (route) => {
+  await page.route(origin + "/api/home", async (route) => {
     const response = await route.fetch();
-    const { instances }: { instances: Instance[] } = await response.json();
-    await route.fulfill({ response, json: { instances: instances.map(safeInstance) } });
+    const home: HomeData = await response.json();
+    home.instances = home.instances.map((instance) => ({
+      ...instance,
+      ...safeInstance(instance),
+      active_tasks:
+        instance.active_tasks?.map((task) =>
+          task.task_id === gatesTask
+            ? { ...task, title: state.longTitle ? gatesTitle : visualTitle, nodes }
+            : task,
+        ) ?? null,
+    }));
+    await route.fulfill({ response, json: home });
   });
-  await page.route(/\/api\/instances\/(?:alpha|bravo)\/overview$/, async (route) => {
+  await page.route(/\/api\/instances\/(?:alpha|bravo)\/workspace$/, async (route) => {
     const response = await route.fetch();
-    const overview: Overview = await response.json();
-    overview.instance = safeInstance(overview.instance);
-    if (overview.instance.id === "bravo") return route.fulfill({ response, json: overview });
-    overview.doctor = {
-      status: state.doctor,
-      scope: "合成工作台检查",
-      checked_at: "2026-10-06T10:00:00.000Z",
-      issues: [],
-    };
-    overview.attention = state.attention
+    const workspace: WorkspaceData = await response.json();
+    workspace.instance = safeInstance(workspace.instance);
+    if (workspace.instance.id === "bravo") return route.fulfill({ response, json: workspace });
+    workspace.health = { ...workspace.health, status: state.doctor, top_issue: null, issue_count: null };
+    workspace.attention = state.attention
       ? [
           {
             id: "review-followup",
@@ -165,56 +169,70 @@ export async function visualData(page: Page, origin: string) {
           },
         ]
       : [];
-    overview.active_tasks = overview.active_tasks.map((task) =>
-      task.task_id === gatesTask
-        ? { ...task, title: state.longTitle ? gatesTitle : visualTitle, stages }
-        : task,
-    );
-    if (state.trees) {
-      const parent = overview.active_tasks.find((task) => task.task_id === gatesTask)!;
-      const archived = overview.archived_tasks.find((task) => task.task_id === archiveTask)!;
+    workspace.active_tasks =
+      workspace.active_tasks?.map((task) =>
+        task.task_id === gatesTask
+          ? { ...task, title: state.longTitle ? gatesTitle : visualTitle, nodes }
+          : task,
+      ) ?? null;
+    if (state.trees && workspace.active_tasks) {
+      const parent = workspace.active_tasks.find((task) => task.task_id === gatesTask)!;
       Object.assign(parent, { child_count: 2, open_child_count: 1, pending_absorb_count: 2 });
-      Object.assign(archived, { child_count: 1, title: visualArchiveTitle });
-      overview.active_tasks.push({
+      parent.children = [
+        {
+          task_id: visualTreeChildren.ended,
+          title: "已结束活动家族子任务 " + gatesTitle,
+          status: "CLOSED",
+          endpoint: parent.endpoint,
+          created_at: parent.updated_at,
+          closed_at: parent.updated_at,
+          absorbed: [],
+          discarded: [],
+          pending: [],
+          pending_without_repos: false,
+        },
+      ];
+      workspace.active_tasks.push({
         ...parent,
         task_id: visualTreeChildren.active,
         parent_task_id: gatesTask,
+        parent: { task_id: gatesTask, title: parent.title, status: parent.status },
         title: "活动任务缩进卡片 " + gatesTitle,
+        children: [],
+        child_count: 0,
         evidence_summary: treeEvidence,
       });
-      overview.archived_tasks.push(
-        {
-          ...archived,
-          ...terminalFields,
-          task_id: visualTreeChildren.ended,
-          parent_task_id: gatesTask,
-          title: "已结束活动家族子任务 " + gatesTitle,
-        },
-        {
-          ...archived,
+    }
+    await route.fulfill({ response, json: workspace });
+  });
+  await page.route(/\/api\/instances\/alpha\/archived\?/, async (route) => {
+    const response = await route.fetch();
+    const data: ArchivedData = await response.json();
+    if (state.trees) {
+      const archive = data.archived_tasks.find((task) => task.task_id === archiveTask);
+      if (archive) {
+        archive.title = visualArchiveTitle;
+        data.archived_tasks.push({
+          ...archive,
           ...terminalFields,
           task_id: visualTreeChildren.archived,
-          parent_task_id: archiveTask,
+          parent: { task_id: archiveTask, title: archive.title, status: archive.status },
           title: "归档树子任务 " + gatesTitle,
-        },
-      );
+        } as ArchivedData["archived_tasks"][number]);
+        data.total++;
+      }
     }
-    await route.fulfill({ response, json: overview });
+    await route.fulfill({ response, json: data });
   });
-  await page.route(origin + visualApi + "/alpha/tasks/" + gatesTask, async (route) => {
+  await page.route(origin + visualApi + "/alpha/tasks/" + gatesTask + "/workflow", async (route) => {
     const response = await route.fetch();
-    const detail: TaskDetail = await response.json();
+    const detail: WorkflowData = await response.json();
     detail.task.title = state.longTitle ? gatesTitle : visualTitle;
-    detail.stages = stages.map((stage, index) => ({
-      ...detail.stages[index],
-      ...stage,
-      attachments: detail.stages[index].attachments,
-    }));
     await route.fulfill({ response, json: detail });
   });
-  // Read the current binding once so that the client applies the same scope checks to synthetic Diff responses.
-  const overview = await page.request.get(origin + overviewApi);
-  const headers = { "x-forge-binding": overview.headers()["x-forge-binding"] };
+  // Synthetic edge responses carry the actual instance binding.
+  const workspace = await page.request.get(origin + workspaceApi);
+  const headers = { "x-forge-binding": workspace.headers()["x-forge-binding"] };
   await page.route(new RegExp(visualApi + "/alpha(?:/tasks/" + primaryTask + ")?/cost(?:\\?|$)"), (route) => {
     const { pathname, searchParams } = new URL(route.request().url());
     const task = pathname === visualTaskApi + "/cost";

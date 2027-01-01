@@ -1,5 +1,6 @@
+import { InteractionDetails, useInteractionPosition, useInteractionState } from "../interaction-state";
 import { ChevronRight, Search, ShieldCheck } from "../icons";
-import { useContext, useMemo, useState } from "preact/hooks";
+import { useContext, useMemo, useState } from "react";
 import { type Resource, SnapshotContext, taskApi, useResource } from "../client";
 import { DataBlock, Empty, ResourceView, State, timestamp } from "../components";
 import type { ArtifactPreview, ArtifactTree, ChainVerification, EventPage } from "../contracts";
@@ -34,8 +35,10 @@ function ArtifactBrowser({
   revision: number;
   target?: ArtifactTarget;
 }) {
-  const [filter, setFilter] = useState<FileFilter>(target?.scope ?? "all");
-  const [selection, select] = useState<{ file: FileSelection; attempt: number }>();
+  const [filter, setFilter] = useInteractionState<FileFilter>("artifact.filter", target?.scope ?? "all");
+  const [selection, select] = useInteractionState<{ file: FileSelection; attempt: number }>(
+    "artifact.selection",
+  );
   const tree = useResource<ArtifactTree>(`${base}/artifacts`, revision);
   const groups = tree.resource.state === "ready" ? tree.resource.value : undefined;
   const targetScope = target?.scope;
@@ -53,11 +56,11 @@ function ArtifactBrowser({
   const current = visible && groups && containsFile(groups, visible) ? visible : undefined;
 
   return (
-    <div class="file-browser">
-      <div class="drawer-toolbar" role="group" aria-label="文件来源">
+    <div className="file-browser">
+      <div className="drawer-toolbar" role="group" aria-label="文件来源">
         {fileFilters.map(({ value, label }) => (
           <button
-            class="control"
+            className="control"
             type="button"
             key={value}
             aria-pressed={filter === value}
@@ -69,7 +72,7 @@ function ArtifactBrowser({
       </div>
       <ResourceView {...tree}>
         {(groups) => (
-          <div class="file-columns">
+          <div className="file-columns">
             <FileTree
               groups={groups}
               filter={filter}
@@ -77,7 +80,7 @@ function ArtifactBrowser({
               target={locate}
               select={(file) => select((previous) => ({ file, attempt: (previous?.attempt ?? 0) + 1 }))}
             />
-            <div class="file-preview">
+            <div className="file-preview">
               {current ? (
                 <FilePreview
                   key={JSON.stringify([current.scope, current.path])}
@@ -101,7 +104,7 @@ function ArtifactBrowser({
 /** Browse the active artifact tree and open only a selected file present in that scope. */
 export function SpecRunViewer({ instanceId, taskId, open, revision, target }: ModuleProps) {
   const artifactTarget = target?.kind === "artifact" ? target : undefined;
-  const [jump, setJump] = useState({ target: artifactTarget, version: 0 });
+  const [jump, setJump] = useInteractionState("artifact.jump", { target: artifactTarget, version: 0 });
   const version = jump.target === artifactTarget ? jump.version : jump.version + 1;
   if (jump.target !== artifactTarget) setJump({ target: artifactTarget, version });
   return open && taskId ? (
@@ -124,7 +127,10 @@ function FilePreview({ base, file, revision }: { base: string; file: FileSelecti
   const query = new URLSearchParams(file);
   const metadataPath = `${base}/artifact?${query}`;
   const preview = useResource<ArtifactPreview>(metadataPath, revision);
-  const [mode, setMode] = useState<"rendered" | "source">("rendered");
+  const [mode, setMode] = useInteractionState<"rendered" | "source">(
+    `artifact.preview.mode.${file.scope}.${file.path}`,
+    "rendered",
+  );
   const markdown = /\.m(?:d|arkdown)$/i.test(file.path);
   const image = /\.(?:avif|bmp|gif|ico|jpe?g|png|webp)$/i.test(file.path);
   let resource = preview.resource;
@@ -148,12 +154,12 @@ function FilePreview({ base, file, revision }: { base: string; file: FileSelecti
           />
         ) : (
           <>
-            <div class="file-preview-header">
-              <p class="file-path mono">{value.path}</p>
+            <div className="file-preview-header">
+              <p className="file-path mono">{value.path}</p>
               {markdown && (
-                <div class="drawer-toolbar" role="group" aria-label="Markdown 预览模式">
+                <div className="drawer-toolbar" role="group" aria-label="Markdown 预览模式">
                   <button
-                    class="control"
+                    className="control"
                     type="button"
                     aria-pressed={mode === "rendered"}
                     onClick={() => setMode("rendered")}
@@ -161,7 +167,7 @@ function FilePreview({ base, file, revision }: { base: string; file: FileSelecti
                     渲染视图
                   </button>
                   <button
-                    class="control"
+                    className="control"
                     type="button"
                     aria-pressed={mode === "source"}
                     onClick={() => setMode("source")}
@@ -172,11 +178,16 @@ function FilePreview({ base, file, revision }: { base: string; file: FileSelecti
               )}
             </div>
             {value.truncated && (
-              <p class="warning-note" role="status">
+              <p className="warning-note" role="status">
                 预览已截断，完整内容请查看本地源文件。
               </p>
             )}
-            <MarkdownView text={value.text} markdown={value.markdown} mode={markdown ? mode : "source"} />
+            <MarkdownView
+              evidenceKey={JSON.stringify(["artifact", file.scope, file.path])}
+              text={value.text}
+              markdown={value.markdown}
+              mode={markdown ? mode : "source"}
+            />
           </>
         )
       }
@@ -201,13 +212,18 @@ export function LedgerEventsDrawer({
   target,
 }: ModuleProps) {
   const eventTarget = target?.kind === "event" ? target : undefined;
-  const [selection, setSelection] = useState({ target: eventTarget, seq: eventTarget?.seq });
+  const [selection, setSelection] = useInteractionState("events.selection", {
+    target: eventTarget,
+    seq: eventTarget?.seq,
+  });
   const focused = selection.target === eventTarget ? selection.seq : eventTarget?.seq;
   if (selection.target !== eventTarget) setSelection({ target: eventTarget, seq: focused });
   const clearFocus = () => setSelection({ target: eventTarget, seq: undefined });
-  const [terms, setTerms] = useState({ q: "", type: "" });
-  const [filters, setFilters] = useState(terms);
-  const [pages, setPages] = useState<Array<string | number>>([]);
+  const searchFocus = useInteractionPosition<HTMLInputElement>("events.search", "focus");
+  const typeFocus = useInteractionPosition<HTMLInputElement>("events.type", "focus");
+  const [terms, setTerms] = useInteractionState("events.terms", { q: "", type: "" });
+  const [filters, setFilters] = useInteractionState("events.filters", terms);
+  const [pages, setPages] = useInteractionState<Array<string | number>>("events.pages", []);
   const [check, setCheck] = useState<ChainCheck>();
   const client = useContext(SnapshotContext);
 
@@ -236,9 +252,9 @@ export function LedgerEventsDrawer({
         : chain.resource;
   if (!open) return null;
   return (
-    <div class="event-browser">
+    <div className="event-browser">
       <form
-        class="drawer-toolbar event-filters"
+        className="drawer-toolbar event-filters"
         onSubmit={(event) => {
           event.preventDefault();
           setFilters({ q: terms.q.trim(), type: terms.type.trim() });
@@ -246,31 +262,33 @@ export function LedgerEventsDrawer({
           clearFocus();
         }}
       >
-        <label class="control search">
+        <label className="control search">
           <Search size={16} />
           <input
+            ref={searchFocus}
             type="search"
             data-main-search
             placeholder="全文搜索"
             aria-label="事件全文搜索"
             value={terms.q}
-            onInput={(event) => setTerms({ ...terms, q: event.currentTarget.value })}
+            onChange={(event) => setTerms({ ...terms, q: event.currentTarget.value })}
           />
         </label>
-        <label class="control">
+        <label className="control">
           <input
+            ref={typeFocus}
             type="text"
             placeholder="精确事件类型"
             aria-label="事件类型"
-            class="mono"
+            className="mono"
             value={terms.type}
-            onInput={(event) => setTerms({ ...terms, type: event.currentTarget.value })}
+            onChange={(event) => setTerms({ ...terms, type: event.currentTarget.value })}
           />
         </label>
-        <button class="control" type="submit">
+        <button className="control" type="submit">
           筛选
         </button>
-        <button class="control chain-trigger" type="button" onClick={checkChain}>
+        <button className="control chain-trigger" type="button" onClick={checkChain}>
           <ShieldCheck size={16} />
           验证链完整性
         </button>
@@ -278,7 +296,7 @@ export function LedgerEventsDrawer({
       {showChain && (
         <ResourceView resource={result} retry={checkChain}>
           {(value) => (
-            <div class="chain-result" role="status">
+            <div className="chain-result" role="status">
               <State state={value.ok ? "pass" : "fail"} /> 核验了 {value.checked_tasks} 个任务、
               {value.checked_events} 条事件
               {value.errors.length > 0 && <DataBlock value={value.errors} />}
@@ -287,9 +305,9 @@ export function LedgerEventsDrawer({
         </ResourceView>
       )}
       {focused != null && (
-        <div class="drawer-toolbar">
-          <strong class="mono">事件 #{focused}</strong>
-          <button class="control" type="button" onClick={clearFocus}>
+        <div className="drawer-toolbar">
+          <strong className="mono">事件 #{focused}</strong>
+          <button className="control" type="button" onClick={clearFocus}>
             查看全部事件
           </button>
         </div>
@@ -303,10 +321,14 @@ export function LedgerEventsDrawer({
               {rows.length === 0 ? (
                 <Empty>{focused == null ? "没有匹配的事件。" : `找不到事件 #${focused}。`}</Empty>
               ) : (
-                <ol class="event-list">
+                <ol className="event-list">
                   {rows.map((event) => (
                     <li key={event.seq}>
-                      <details open={focused === event.seq}>
+                      <InteractionDetails
+                        key={focused === event.seq ? "focused" : "normal"}
+                        stateKey={`events.detail.${event.seq}.${focused === event.seq}`}
+                        open={focused === event.seq}
+                      >
                         <summary>
                           <ChevronRight size={16} />
                           <code>#{event.seq}</code>
@@ -315,24 +337,24 @@ export function LedgerEventsDrawer({
                           <time>{timestamp(event.ts)}</time>
                         </summary>
                         <DataBlock value={event} />
-                      </details>
+                      </InteractionDetails>
                     </li>
                   ))}
                 </ol>
               )}
               {focused == null && (next != null || pages.length > 0) && (
-                <nav class="drawer-toolbar" aria-label="事件分页">
+                <nav className="drawer-toolbar" aria-label="事件分页">
                   <button
-                    class="control"
+                    className="control"
                     type="button"
                     disabled={pages.length === 0}
                     onClick={() => setPages(pages.slice(0, -1))}
                   >
                     上一页
                   </button>
-                  <span class="mono">第 {pages.length + 1} 页</span>
+                  <span className="mono">第 {pages.length + 1} 页</span>
                   <button
-                    class="control"
+                    className="control"
                     type="button"
                     disabled={next == null}
                     onClick={() => {

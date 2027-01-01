@@ -26,7 +26,8 @@ test("T06 direct Changes entry recovers from a busy task ledger without rereadin
       const traffic = observeBrowser(page);
       const updatedTitle = "Fixture task recovered by SSE";
       const busyMessage = "Fixture task ledger busy";
-      const stream = `/api/events?instance=alpha&task=${primaryTask}`;
+      const stream = "/api/events";
+      const workflowPath = taskApi + "/workflow";
       const listPath = taskApi + "/changes";
       const diffPath = taskApi + "/diff";
       const gitReads = () =>
@@ -39,23 +40,20 @@ test("T06 direct Changes entry recovers from a busy task ledger without rereadin
       };
       await installM3Data(page, proxy.origin);
       await installSnapshotTrace(page, [busyMessage, updatedTitle]);
-      const stopFailing = proxy.rewrite(taskApi, busy);
-      // Let Changes finish its first read before accepting any failed task detail response.
-      const releaseDetail = Promise.withResolvers<void>();
-      await page.route(proxy.origin + taskApi, async (route) => {
-        await releaseDetail.promise;
-        await route.continue();
-      });
       await page.goto(proxy.origin + taskHref("alpha") + "?tab=changes");
       await observedSource(page, "open", stream);
       const panel = page.getByRole("tabpanel", { name: "变更", exact: true });
       const file = panel.getByRole("navigation", { name: "变更文件目录" }).getByTitle(sameFile);
       await file.waitFor({ state: "visible" });
       expect(gitReads()).toEqual([1, 0]);
+      // The workflow now owns the task header. Let the deep link load successfully first,
+      // then fail a live workflow refresh while Changes remains visible.
+      const stopFailing = proxy.rewrite(workflowPath, busy);
       const failedDetail = page.waitForResponse(
-        (reply) => new URL(reply.url()).pathname === taskApi && reply.status() === 503,
+        (reply) => new URL(reply.url()).pathname === workflowPath && reply.status() === 503,
       );
-      releaseDetail.resolve();
+      advance(fixture, fixture.alpha.path, primaryTask, "Fixture task busy during refresh");
+      await observedSource(page, "ledger.milestone", stream, 1, primaryTask);
       await failedDetail;
       const failure = page.getByRole("alert").filter({ hasText: busyMessage });
       await failure.getByRole("button", { name: "重试", exact: true }).waitFor({ state: "visible" });
@@ -64,7 +62,7 @@ test("T06 direct Changes entry recovers from a busy task ledger without rereadin
 
       stopFailing();
       advance(fixture, fixture.alpha.path, primaryTask, updatedTitle);
-      await observedSource(page, "ledger.milestone", stream, 1, primaryTask);
+      await observedSource(page, "ledger.milestone", stream, 2, primaryTask);
       await page.getByRole("heading", { name: updatedTitle, exact: true }).waitFor({ state: "visible" });
       await failure.waitFor({ state: "hidden" });
       await file.waitFor({ state: "visible" });

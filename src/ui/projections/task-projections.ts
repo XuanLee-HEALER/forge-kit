@@ -135,6 +135,9 @@ export function archivedPage(
                 ...family,
                 closure:
                   "closure" in summary && summary.closure.status === "available" ? summary.closure : null,
+                ...("closure" in summary && summary.closure.status !== "available"
+                  ? { closure_summary: summary.closure }
+                  : {}),
               }
             : item,
           filter ? "detail" : "overview",

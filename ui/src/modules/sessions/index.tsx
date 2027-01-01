@@ -1,4 +1,5 @@
-import { useState } from "preact/hooks";
+import { InteractionRegion } from "../../interaction-state";
+import { useInteractionState } from "../../interaction-state";
 import { taskApi, useResource } from "../../client";
 import { Empty, ResourceView } from "../../components";
 import type { SessionList } from "../../contracts";
@@ -15,15 +16,19 @@ export function SessionsWorkspace({
   open,
   revision,
   sessionRevision,
+  sessionObservationPending,
   target,
 }: ModuleProps) {
   const base = taskId && open ? taskApi(instanceId, taskId) : null;
-  const request = useResource<SessionList>(base ? `${base}/sessions` : null, sessionRevision ?? revision);
-  const [selection, setSelection] = useState(() => ({
+  const request = useResource<SessionList>(
+    base && !sessionObservationPending ? `${base}/sessions` : null,
+    sessionRevision ?? revision,
+  );
+  const [selection, setSelection] = useInteractionState("sessions.selection", () => ({
     target,
     id: target?.kind === "session" ? target.sessionId : undefined,
   }));
-  const [preferences, setPreferences] = useState<TranscriptPreferences>({
+  const [preferences, setPreferences] = useInteractionState<TranscriptPreferences>("sessions.preferences", {
     view: "structured",
     kind: "all",
     q: "",
@@ -39,21 +44,27 @@ export function SessionsWorkspace({
       {(value) => {
         const active = value.sessions.find((session) => session.session_id === selectedId);
         return (
-          <div class="session-workspace">
-            <div class="session-sidebar" role="region" aria-label="会话树" tabIndex={0}>
+          <div className="session-workspace">
+            <InteractionRegion
+              stateKey={"sessions.sidebar"}
+              className="session-sidebar"
+              role="region"
+              aria-label="会话树"
+              tabIndex={0}
+            >
               <AgentSessionTree
                 value={value}
                 selectedId={selectedId}
                 openSession={(id) => setSelection({ target, id })}
               />
-            </div>
-            <div class="session-detail">
+            </InteractionRegion>
+            <div className="session-detail">
               {active ? (
                 <SessionInspector
                   key={active.session_id}
                   base={base}
                   active={active}
-                  revision={revision}
+                  revision={sessionRevision ?? revision}
                   preferences={preferences}
                   updatePreferences={(patch) => setPreferences((current) => ({ ...current, ...patch }))}
                 />

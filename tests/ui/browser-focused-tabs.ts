@@ -20,6 +20,7 @@ const tabs = [
 ] as const;
 const exact = { exact: true };
 const taskApi = "/api/instances/alpha/tasks/" + primaryTask;
+const workflow = taskApi + "/workflow";
 const shown = (locator: ReturnType<Page["locator"]>) => locator.waitFor({ state: "visible" });
 const tab = (page: Page, name: string) => page.getByRole("tab", { name, ...exact });
 
@@ -93,13 +94,14 @@ export async function checkTabHistory(
   await assertTab(page, ...tabs[2]);
   await tab(page, "成本").click();
   await assertTab(page, ...tabs[4]);
+  await tab(page, tabs[0][1]).click();
   await page
-    .locator('nav[aria-label="四阶段门禁进度"]')
+    .getByRole("navigation", { name: "工作流五节点" })
     .getByRole("button", { name: /Review/ })
     .click();
   await assertTab(page, ...tabs[0]);
   await page
-    .getByRole("button", { name: "原始事件", ...exact })
+    .getByRole("button", { name: /账本事件/ })
     .first()
     .click();
   await assertTab(page, ...tabs[3]);
@@ -124,7 +126,7 @@ export async function checkTabHistory(
 function taskChildren(traffic: ReturnType<typeof observeBrowser>, from = 0) {
   return traffic.paths
     .slice(from)
-    .filter((url) => url.pathname.startsWith(taskApi + "/"))
+    .filter((url) => url.pathname.startsWith(taskApi + "/") && url.pathname !== workflow)
     .map((url) => url.pathname.slice(taskApi.length));
 }
 
@@ -136,7 +138,7 @@ async function recordMilestone(page: Page, fixture: ReturnType<typeof browserFix
     if (eventName === "ledger.milestone" && data.includes(primaryTask)) resolve(eventName);
   });
   try {
-    await requestAfter(page, taskApi, async () => {
+    await requestAfter(page, workflow, async () => {
       advance(fixture, fixture.alpha.path, primaryTask, summary);
     });
     const received = await Promise.race([promise, Bun.sleep(5000).then(() => "timed out")]);
@@ -157,7 +159,7 @@ export async function holdTabStream(page: Page) {
     if (eventName === "instance.health" && data.includes('"instance_id":"alpha"')) health.resolve();
   });
   await page.route(
-    (url) => url.pathname === "/api/events" && url.searchParams.get("task") === primaryTask,
+    (url) => url.pathname === "/api/events" && url.search === "",
     async (route) => {
       await gate.promise;
       await route.continue();
@@ -189,10 +191,18 @@ export async function checkTabRequestBoundaries(
   traffic: ReturnType<typeof observeBrowser>,
   stream: Awaited<ReturnType<typeof holdTabStream>>,
 ) {
-  await shown(page.getByRole("heading", { name: "门禁矩阵", ...exact }));
-  expect(traffic.paths.filter((url) => url.pathname === taskApi)).toHaveLength(1);
+  await shown(page.getByRole("heading", { name: "Spec & Freeze", ...exact }));
+  expect(traffic.paths.filter((url) => url.pathname === workflow)).toHaveLength(1);
   expect(traffic.paths.some((url) => url.pathname === "/api/events")).toBe(true);
-  expect(traffic.paths.some((url) => url.pathname === "/api/instances/alpha/overview")).toBe(true);
+  expect(
+    [
+      ...new Set(
+        traffic.paths
+          .filter((url) => url.pathname.startsWith("/api/"))
+          .map((url) => url.pathname + url.search),
+      ),
+    ].sort(),
+  ).toEqual(["/api/events", workflow].sort());
   expect(taskChildren(traffic)).toEqual([]);
   await stream.open();
   await recordMilestone(page, fixture, "Default route milestone fixture");
@@ -203,8 +213,8 @@ export async function checkTabRequestBoundaries(
   try {
     await page.goto(fixture.origin + taskHref("alpha") + "?tab=unrecognized");
     await assertTab(page, ...tabs[0]);
-    await shown(page.getByRole("heading", { name: "门禁矩阵", ...exact }));
-    expect(traffic.paths.slice(unknownStart).filter((url) => url.pathname === taskApi)).toHaveLength(1);
+    await shown(page.getByRole("heading", { name: "Spec & Freeze", ...exact }));
+    expect(traffic.paths.slice(unknownStart).filter((url) => url.pathname === workflow)).toHaveLength(1);
     expect(taskChildren(traffic, unknownStart)).toEqual([]);
   } finally {
     await releaseUnknown.open();
@@ -257,8 +267,9 @@ export async function checkTabRequestBoundaries(
   expect(taskChildren(traffic, costStart)).toEqual(["/cost"]);
 
   const back = traffic.paths.length;
+  await tab(page, tabs[0][1]).click();
   await page
-    .locator('nav[aria-label="四阶段门禁进度"]')
+    .getByRole("navigation", { name: "工作流五节点" })
     .getByRole("button", { name: /Verify/ })
     .click();
   await assertTab(page, ...tabs[0]);

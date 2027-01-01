@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import { realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Page } from "playwright-core";
+import type { VerifyRound } from "../../ui/src/pipeline/types";
+import { browserBuild, taskHref } from "./browser-fixture";
 import { selectionTask } from "../verify/change-selection-fixture";
 import { incrementalFixture, type IncrementalReceipt } from "../verify/incremental-fixture";
 import { withAsyncPhaseFixture } from "../helpers/phase-checkpoint";
@@ -21,7 +24,7 @@ type Workflow = {
   task: { task_id: string; status: string };
 };
 
-function register(http: ReturnType<typeof httpFixture>, root: string) {
+function register(http: ReturnType<typeof httpFixture>, root: string, staticRoot?: string) {
   http.registry([
     {
       id: "workflow",
@@ -31,7 +34,7 @@ function register(http: ReturnType<typeof httpFixture>, root: string) {
       last_seen_at: fixtureTime,
     },
   ]);
-  return http.start();
+  return http.start(staticRoot ? { staticRoot: realpathSync(staticRoot) } : {});
 }
 
 async function fresh(http: ReturnType<typeof httpFixture>, server: ReturnType<typeof register>, id: string) {
@@ -71,9 +74,99 @@ function assertReceipt(result: Workflow, receipt: IncrementalReceipt, statuses: 
   return round;
 }
 
+/** Compare every displayed execution and selection row to its exact server-projected receipt. */
+async function assertVerifyDom(page: Page, result: Workflow) {
+  const gate = page.locator("#workflow-verify");
+  const groups = gate.locator(".pipeline-group");
+  await groups.first().waitFor();
+  const history = result.verify.history as unknown as VerifyRound[];
+  expect(await groups.count()).toBe(history.length);
+  for (const [index, round] of history.entries()) {
+    const group = groups.nth(index);
+    expect(await group.locator(".pipeline-line .pipeline-evidence > code").innerText()).toBe("#" + round.seq);
+    expect(await group.locator(".pipeline-line .state").getAttribute("data-state")).toBe(round.status);
+    const binding = group.locator(".pipeline-facts").first();
+    expect(await binding.getByText(round.head_sha!, { exact: true }).count()).toBe(1);
+    const facts = group.locator(".pipeline-facts").nth(1);
+    const textFor = (name: string) =>
+      facts
+        .locator(".pipeline-fact")
+        .filter({ has: page.locator("dt").getByText(name, { exact: true }) })
+        .locator("dd");
+    expect(await textFor("Verification scope").innerText()).toBe(round.verification_scope ?? "未知 / 待刷新");
+    expect(await textFor("Profile").innerText()).toBe(round.verification_profile ?? "未知 / 待刷新");
+    expect(await textFor("Selected stages").locator("li").allTextContents()).toEqual(
+      round.selected_stages ?? [],
+    );
+    const rows = group.locator(".pipeline-verify-table tbody tr");
+    expect(await rows.count()).toBe(round.stages?.length ?? 0);
+    for (const [stageIndex, stage] of (round.stages ?? []).entries()) {
+      const row = rows.nth(stageIndex);
+      const cells = row.locator("td");
+      expect(await cells.nth(0).innerText()).toBe(stage.stage);
+      expect(await row.locator(".state").getAttribute("data-state")).toBe(stage.status ?? "unknown");
+      expect(await cells.nth(2).innerText()).toBe(
+        stage.duration_ms == null ? "未知" : stage.duration_ms + " ms",
+      );
+      expect(await cells.nth(3).innerText()).toBe(stage.attempts == null ? "未知" : String(stage.attempts));
+      expect(await row.getByText("flaky_recovered", { exact: true }).count()).toBe(
+        stage.flaky_recovered === true ? 1 : 0,
+      );
+      const evidence = await cells.nth(4).innerText();
+      for (const value of [
+        stage.reused_from_sha,
+        stage.non_inherited_reason,
+        stage.non_inherited_detail,
+        stage.verification_scope,
+        stage.verification_profile,
+        stage.reason,
+        stage.waiver_id,
+      ]) {
+        if (value != null) expect(evidence).toContain(value);
+      }
+      if (stage.reused_from_seq != null) expect(evidence).toContain("#" + stage.reused_from_seq);
+      if (stage.blocked_by != null) expect(evidence).toContain(stage.blocked_by.join(", "));
+      if (stage.exit_code != null) expect(evidence).toContain("退出码 " + stage.exit_code);
+    }
+    const selection = group.locator(".pipeline-selection-table tbody tr");
+    expect(await selection.count()).toBe(round.selection?.length ?? 0);
+    for (const [selectionIndex, stage] of (round.selection ?? []).entries()) {
+      const row = selection.nth(selectionIndex);
+      expect(await row.locator("td").nth(0).innerText()).toBe(stage.stage);
+      expect(await row.locator(".state").getAttribute("data-state")).toBe(stage.status ?? "unknown");
+      expect(await row.locator("td").nth(2).innerText()).toBe(
+        stage.duration_ms == null ? "未知" : stage.duration_ms + " ms",
+      );
+      const evidence = await row.locator("td").nth(3).innerText();
+      expect(evidence).toContain(stage.reason ?? "未知");
+      if (stage.prior_pass_seq != null) expect(evidence).toContain("#" + stage.prior_pass_seq);
+      if (stage.prior_pass_sha != null) expect(evidence).toContain(stage.prior_pass_sha);
+    }
+  }
+}
+
+async function browserVerify(
+  build: ReturnType<typeof browserBuild>,
+  server: ReturnType<typeof register>,
+  id: string,
+  result: Workflow,
+) {
+  const browser = await build.launch();
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(10_000);
+    const navigation = await page.goto(`http://127.0.0.1:${server.port}${taskHref("workflow", id)}`);
+    expect(navigation?.status()).toBe(200);
+    await assertVerifyDom(page, result);
+  } finally {
+    await browser.close();
+  }
+}
+
 test("N06 workflow preserves real failure, blocked execution, recovered retry and reuse rounds", async () => {
   const f = incrementalFixture();
   const http = httpFixture();
+  const build = browserBuild();
   try {
     const marker = join(f.s.root, "retry-marker");
     const r = f.initial(
@@ -108,16 +201,19 @@ test("N06 workflow preserves real failure, blocked execution, recovered retry an
     const thirdResult = f.verify(r, "--mode", "all");
     expect(thirdResult.code, thirdResult.out + thirdResult.err).toBe(0);
     const third = f.evidence().at(-1)!;
-    const server = register(http, f.s.work);
+    await build.prepare();
+    const staticRoot = join(build.dist, "ui");
+    const server = register(http, f.s.work, staticRoot);
     const result = await fresh(http, server, selectionTask);
     expect(result.verify.history.map(({ seq }) => seq)).toEqual([third.seq, second.seq, first.seq]);
     expect(result.verify.latest).toEqual(result.verify.history[0]);
     assertReceipt(result, first, { build: "fail", test: "blocked", stable: "pass", retry: "retried" });
     assertReceipt(result, second, { build: "pass", test: "pass", stable: "reused", retry: "retried" });
     assertReceipt(result, third, { build: "pass", test: "pass", stable: "reused", retry: "pass" });
+    await browserVerify(build, server, selectionTask, result);
     const close = f.call("ledger", "close", selectionTask, "--no-archive");
     expect(close.code, close.out + close.err).toBe(0);
-    const closedServer = register(http, f.s.work);
+    const closedServer = register(http, f.s.work, staticRoot);
     const closed = await fresh(http, closedServer, selectionTask);
     expect(closed.task.status).toBe("CLOSED");
     expect(closed.task_repos).toContainEqual(
@@ -125,12 +221,15 @@ test("N06 workflow preserves real failure, blocked execution, recovered retry an
     );
     f.makeCandidate(r, "a/post-close.txt", "later revision");
     expect(r.head).not.toBe(third.sha);
-    const drifted = await fresh(http, register(http, f.s.work), selectionTask);
+    const driftServer = register(http, f.s.work, staticRoot);
+    const drifted = await fresh(http, driftServer, selectionTask);
     expect(drifted.task_repos).toEqual(closed.task_repos);
     expect(drifted.verify).toEqual(closed.verify);
+    await browserVerify(build, driftServer, selectionTask, closed);
     expect(JSON.stringify(result)).not.toMatch(/"(?:raw_events|transcript|diff)":/);
   } finally {
     await http.close();
+    build.cleanup();
     f.s.cleanup();
   }
 }, 60_000);
@@ -147,16 +246,21 @@ test("N06 workflow retains approved waiver and earlier nonzero execution", async
     expect(t.verify().code).toBe(0);
     const receipt = t.evidence().at(-1)!;
     const http = httpFixture();
+    const build = browserBuild();
     try {
-      const result = await fresh(http, register(http, f.s.work), t.id);
+      await build.prepare();
+      const server = register(http, f.s.work, join(build.dist, "ui"));
+      const result = await fresh(http, server, t.id);
       expect(result.verify.history.find(({ seq }) => seq === failed.seq)?.stages).toContainEqual(
         expect.objectContaining({ stage: "baseline", status: "fail" }),
       );
       expect(result.verify.history.find(({ seq }) => seq === receipt.seq)?.stages).toContainEqual(
         expect.objectContaining({ stage: "baseline", status: "waived" }),
       );
+      await browserVerify(build, server, t.id, result);
     } finally {
       await http.close();
+      build.cleanup();
     }
   });
 }, 60_000);
@@ -312,6 +416,7 @@ test("N05 workflow matches ledger bindings, amended review rounds and open gaps"
 test("N06 selected but unexecuted stages and absent historical fields never become successful facts", async () => {
   const f = incrementalFixture();
   const http = httpFixture();
+  const build = browserBuild();
   try {
     const r = f.initial([{ id: "first" }, { id: "later" }], {
       fail_fast: true,
@@ -331,14 +436,18 @@ test("N06 selected but unexecuted stages and absent historical fields never beco
     delete old.non_inherited_detail;
     f.appendReceipt(r, legacy);
     const historical = f.evidence().at(-1)!;
-    const result = await fresh(http, register(http, f.s.work), selectionTask);
+    await build.prepare();
+    const server = register(http, f.s.work, join(build.dist, "ui"));
+    const result = await fresh(http, server, selectionTask);
     for (const receipt of [failed, historical]) {
       const round = assertReceipt(result, receipt, { first: "fail" });
       expect(round.selected_stages).toContain("later");
       expect(round.stages.find(({ stage }) => stage === "later")).toBeUndefined();
     }
+    await browserVerify(build, server, selectionTask, result);
   } finally {
     await http.close();
+    build.cleanup();
     f.s.cleanup();
   }
 }, 60_000);
@@ -367,6 +476,8 @@ test("N05 phase checkpoints, pivots and scoped verification retain recorded acce
         current: phase.current,
         checkpoints: phase.targets.flatMap((target: { chain: unknown[] }) => target.chain),
         pivots: phase.pivots,
+        history: phase.history,
+        targets: phase.targets,
       });
       expect(workflow.verify.latest).toMatchObject({
         seq: verify.seq,

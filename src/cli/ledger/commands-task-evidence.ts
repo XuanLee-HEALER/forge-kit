@@ -195,12 +195,14 @@ every changed path, including both sides of a rename.`,
       withLedger(async (db) => {
         const task = requireId(taskId, "Expected a task ID for review-resume");
         const { resumeReview } = await import("../../ledger/review/review-resume");
+        const { notifyRex } = await import("../../rex/notify");
         const event = resumeReview(db, task, options);
         console.log(
           options.json
             ? JSON.stringify(event, null, 2)
             : `Recorded review breaker recovery #${event.seq}. Check forge ledger reviews ${task} and forge ledger readiness ${task}.`,
         );
+        notifyRex("working");
       }),
     );
 

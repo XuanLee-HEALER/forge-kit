@@ -1,6 +1,6 @@
 # 源码四域拓扑与分层依赖红线
 
-本章以 v0.13.32 为基线，面向需要定位行为或选择代码落点的维护者。
+本章以 v0.13.33 为基线，面向需要定位行为或选择代码落点的维护者。
 在源码 checkout 中，`bun run forge --help` 列出命令入口。
 其中 `ledger` 管理任务与证据，`verify` 执行验证，`ui` 管理本地观测服务。
 审计归档和成本统计由账本与 UI 消费，根帮助没有独立的 `audit` 一级命令。
@@ -178,8 +178,5 @@ HTTP 服务以 Bun 为目标，页面以浏览器为目标，并使用独立的 
 启动普通 CLI、处理 UI 管理动作、运行 HTTP 服务是三个分开的加载时机。
 管理动作代码可以随 CLI 分发，HTTP 服务与浏览器资产则使用各自的产物。
 
-浏览器端位于 repo 根的 `ui/`。界面用 TypeScript、Preact 10 和 `preact/hooks`，
-通过浏览器端客户端消费 JSON 快照和 SSE 通知。
-样式由 Tailwind CSS 4 的 CLI 编译，DaisyUI 5 提供选用的组件样式，
-图标使用 `lucide-preact`，Markdown 和 GFM 由 `mdast` 与 `micromark` 相关库解析。
+浏览器端位于 repo 根的 `ui/`。界面用 TypeScript、React 19，通过浏览器端客户端消费 JSON 快照和 SSE 通知。Tailwind CSS 4 在构建时编译样式，Base UI 提供无样式交互原语，本地组件集中在 `ui/src/components/ui/`。Markdown 和 GFM 由 `mdast` 与 `micromark` 相关库解析。服务端 `src/ui/read-model/` 调度后台投影与快照刷新，浏览器依据返回的新鲜度和绑定决定是否更新当前可见资源。
 维护页面时从 `ui/src/main.tsx` 和 `ui/API.md` 跟踪入口与契约，服务侧从 `src/ui/http/` 查起。

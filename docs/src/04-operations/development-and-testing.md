@@ -4,7 +4,7 @@
 同一次开发中，单个实时推送用例也可能稳定通过，放进整套测试就偶尔收不到帧。
 前一个问题要核对产物与安装来源，后一个要核对调度边界和等待条件。
 
-v0.13.32 的开发流程将源码执行、构建产物、实例安装和候选验证分开。
+v0.13.33 的开发流程将源码执行、构建产物、实例安装和候选验证分开。
 本地快检确认当前工作树的变化，隔离 checkout 确认固定提交可以按声明的条件重建并通过验证。
 测试套件在这两种环境中使用同一套两阶段调度，以减少重型任务与实时用例之间的资源竞争。
 
@@ -22,7 +22,7 @@ just build
 
 根包采用严格模式 TypeScript 和 ES modules，`bun.lock` 固定依赖解析。
 `bun run forge` 通过 Bun 运行 `src/bin/cli.ts`，适合修改后快速核对帮助、参数与退出状态。
-完整构建将 CLI 和 Observatory 服务分别打包，并生成浏览器资产与书的静态文件。
+完整构建将 CLI 和 Observatory 服务分别打包，并生成浏览器资产与书的静态文件。浏览器用 Bun.build 打包 React 19，在构建时编译 Tailwind CSS 4；Base UI 和前端依赖只属于 devDependencies。便携发行不增加 node_modules，dist/ui/ 仅含 index.html、app.js、app.css。
 
 | 入口或产物 | 运行方式与职责 |
 | --- | --- |
@@ -42,7 +42,7 @@ bun dist/cli.js --version
 bun dist/cli.js instance show engineering default --json
 ```
 
-核对两个入口的实际退出状态、版本及生效规则。v0.13.32 的版本应一致，默认七条工程不变量从同一 Core Markdown 参考派生，六条内置偏好继续适用。查询在有实例扩展时还会反映有效配置。工作台内已安装的副本按同步流程更新。
+核对两个入口的实际退出状态、版本及生效规则。v0.13.33 的版本应一致，默认七条工程不变量从同一 Core Markdown 参考派生，六条内置偏好继续适用。查询在有实例扩展时还会反映有效配置。工作台内已安装的副本按同步流程更新。
 
 ```mermaid
 flowchart TD

@@ -1,3 +1,4 @@
+import type { AppliedReviewWaiver } from "../../ledger/review-facts/risk-waivers-read";
 import type { ReadLedger } from "./ledger-reader";
 import { task } from "./task-projections";
 import { evidenceHistory as readEvidenceHistory } from "./evidence-history";
@@ -63,6 +64,8 @@ function workflowPhase(
   ) {
     return {
       current: projected.current,
+      history: projected.history,
+      targets: projected.targets,
       checkpoints: projected.targets.flatMap((target) => target.chain),
       pivots: projected.pivots,
     };
@@ -107,7 +110,7 @@ function workflowPhase(
       );
     }
   }
-  return current ? { current, checkpoints, pivots } : null;
+  return current ? { current, history: null, targets: null, checkpoints, pivots } : null;
 }
 
 /** Compose L2 from existing gate/history projections and exact receipt metadata. */
@@ -134,10 +137,12 @@ export function workflow(ledger: ReadLedger, taskId: string, supplied?: Detail) 
       freeze_seq: number | null;
       required_roles: string[] | null;
       recorded_roles: string[] | null;
+      result: ReviewEvent[] | null;
       rounds: (ReviewEvent & {
         report_status: string | null;
         open_issues: string[] | null;
         blocker: unknown;
+        review_waivers: AppliedReviewWaiver[] | null;
       })[];
     }
   >();
@@ -158,6 +163,7 @@ export function workflow(ledger: ReadLedger, taskId: string, supplied?: Detail) 
       freeze_seq: entry.freeze_seq,
       required_roles: entry.required,
       recorded_roles: active && !attachment?.result ? null : entry.recorded,
+      result: entry.result ?? null,
       rounds: [],
     });
   }
@@ -170,6 +176,7 @@ export function workflow(ledger: ReadLedger, taskId: string, supplied?: Detail) 
       freeze_seq: event.freeze_seq,
       required_roles: null,
       recorded_roles: null,
+      result: null,
       rounds: [],
     };
     const source = bySeq.get(event.seq);
@@ -183,10 +190,26 @@ export function workflow(ledger: ReadLedger, taskId: string, supplied?: Detail) 
         : null;
     const open_issues = validOpenIssues(meta.open_issues) ? meta.open_issues : null;
     const resolveBlocker = (id: string) => blockers.find((blocker) => blocker.blocker_id === id) ?? id;
+    const attachment = detail.readiness?.attachments.find(
+      (candidate) => key(candidate.repo, candidate.branch) === key(event.repo, event.branch),
+    );
+    const waivers = attachment?.result?.review_waivers;
+    const matched = waivers?.filter(
+      (waiver) =>
+        waiver.status === "APPROVED" && waiver.review_seq === event.seq && waiver.role === event.role,
+    );
+    // An effective disposition may reference a review from an earlier revision.
+    // Only captured evidence for the exact attachment can establish absence.
+    const review_waivers = matched?.length
+      ? matched
+      : waivers && attachment && binding(attachment) === id
+        ? []
+        : null;
     group.rounds.push({
       ...event,
       report_status,
       open_issues,
+      review_waivers,
       blocker: blockerId ? resolveBlocker(blockerId) : (open_issues?.map(resolveBlocker) ?? null),
     });
     groups.set(id, group);
@@ -258,6 +281,10 @@ export function workflow(ledger: ReadLedger, taskId: string, supplied?: Detail) 
     children: detail.children,
     task_repos: repos,
     readiness: detail.readiness,
+    stages: detail.stages,
+    evidence_summary: "evidence_summary" in detail ? detail.evidence_summary : null,
+    attachment_evidence: "attachment_evidence" in detail ? detail.attachment_evidence : null,
+    ...("closure" in detail && { closure: detail.closure }),
     spec: spec
       ? {
           state: spec.state,
@@ -270,7 +297,7 @@ export function workflow(ledger: ReadLedger, taskId: string, supplied?: Detail) 
       : null,
     phase: workflowPhase(events, "phase" in detail ? detail.phase : undefined, active),
     review: [...groups.values()],
-    verify: workflowVerification(events, history.verification),
+    verify: workflowVerification(events, history),
     ship: {
       endpoint: detail.task.endpoint,
       receipts: detail.delivery,
@@ -297,16 +324,28 @@ export function workflow(ledger: ReadLedger, taskId: string, supplied?: Detail) 
   };
   if (active) return result;
   const bindingFields = { repo: "identifier", branch: "identifier" } as const;
+  const receiptFields = { latest_pass: bindingFields, latest_failure: bindingFields };
+  const evidenceFields = {
+    review: receiptFields,
+    verify: receiptFields,
+    fat: receiptFields,
+    overall: receiptFields,
+  };
   return redactArchivedUiValue(ledger.workbenchRoot, result, {
     task_repos: [bindingFields],
     readiness: { attachments: [bindingFields] },
+    stages: [{ attachments: [bindingFields] }],
+    evidence_summary: evidenceFields,
+    attachment_evidence: [{ ...bindingFields, evidence_summary: evidenceFields }],
     spec: { repos: [bindingFields], drifted_files: ["identifier"], drifted_locked_tests: ["identifier"] },
     phase: {
       current: { targets: [bindingFields] },
+      history: [{ targets: [bindingFields] }],
+      targets: [{ ...bindingFields, chain: [bindingFields] }],
       checkpoints: [bindingFields],
       pivots: [{ targets: [bindingFields] }],
     },
-    review: [{ ...bindingFields, rounds: [bindingFields] }],
+    review: [{ ...bindingFields, rounds: [bindingFields], result: [bindingFields] }],
     verify: { latest: bindingFields, history: [bindingFields] },
     ship: { receipts: [bindingFields], stage: { attachments: [bindingFields] } },
     children: [{ absorbed: ["identifier"], discarded: ["identifier"], pending: ["identifier"] }],

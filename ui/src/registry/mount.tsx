@@ -1,10 +1,10 @@
 import { AlertCircle, RotateCw } from "../icons";
-import { Component, type ComponentChildren } from "preact";
-import { useState } from "preact/hooks";
+import { Component, type ReactNode } from "react";
+import { useState } from "react";
 import type { ModuleProps, UiModule } from "./types";
 
 class ErrorBoundary extends Component<
-  { children: ComponentChildren; title: string; retry: () => void },
+  { children: ReactNode; title: string; retry: () => void },
   { failed: boolean }
 > {
   state = { failed: false };
@@ -16,10 +16,10 @@ class ErrorBoundary extends Component<
   render() {
     if (!this.state.failed) return this.props.children;
     return (
-      <div class="failure" role="alert">
+      <div className="failure" role="alert">
         <AlertCircle size={17} />
         <span>无法显示{this.props.title}。</span>
-        <button class="control" type="button" onClick={this.props.retry}>
+        <button className="control" type="button" onClick={this.props.retry}>
           <RotateCw size={14} />
           重试
         </button>

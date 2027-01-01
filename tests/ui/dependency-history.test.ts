@@ -63,13 +63,18 @@ test("V07 the Observatory renders blocked and conditional stages in the real fai
     try {
       const page = await browser.newPage();
       await page.goto(`http://127.0.0.1:${server.port}${taskHref(instance, selectionTask)}`);
-      const gate = page.locator("#gate-verify");
-      const blocked = gate.locator("tbody tr").filter({ hasText: "dependency_failed" });
+      const gate = page.locator("#workflow-verify");
+      const blocked = gate
+        .locator(".pipeline-verify-table tbody tr")
+        .filter({ hasText: "dependency_failed" });
       await blocked.waitFor({ state: "visible", timeout: 10000 });
-      expect(await blocked.innerText()).toContain("依赖 build");
-      expect(await gate.locator("tbody tr").filter({ hasText: "no_matching_changes" }).innerText()).toContain(
-        "docs",
-      );
+      expect((await blocked.innerText()).replace(/\s+/g, " ")).toContain("依赖 build");
+      expect(
+        await gate
+          .locator(".pipeline-selection-table tbody tr")
+          .filter({ hasText: "no_matching_changes" })
+          .innerText(),
+      ).toContain("docs");
     } finally {
       await browser.close();
     }
@@ -119,10 +124,9 @@ test("V07 the Observatory displays an approved nonzero stage and its independent
       try {
         const page = await browser.newPage();
         await page.goto(`http://127.0.0.1:${server.port}${taskHref(instance, t.id)}`);
-        const gate = page.locator("#gate-verify");
+        const gate = page.locator("#workflow-verify");
         await gate.waitFor();
-        if ((await gate.getAttribute("open")) === null) await gate.locator("summary").first().click();
-        const row = gate.locator("tbody tr").filter({ hasText: waiver.waiver_id });
+        const row = gate.locator(".pipeline-verify-table tbody tr").filter({ hasText: waiver.waiver_id });
         await row.waitFor({ state: "visible" });
         expect(await row.innerText()).toContain("失败已豁免");
         expect(await row.innerText()).toContain("退出码 19");

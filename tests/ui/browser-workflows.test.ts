@@ -73,9 +73,9 @@ test("R01 archive filters intersect and clear, preserving distinct overview empt
     fixture.bravo.ledger!.db.query("DELETE FROM tasks WHERE task_id=?").run(primaryTask);
     await page.goto(fixture.origin + "/w/alpha");
 
-    const section = page
-      .locator("section")
-      .filter({ has: page.getByRole("heading", { name: "归档任务", ...exact }) });
+    const archiveToggle = page.getByRole("button", { name: "归档账本", ...exact });
+    const section = page.locator("section").filter({ has: archiveToggle });
+    await archiveToggle.click();
     const query = section.getByRole("searchbox", { name: "搜索归档任务", ...exact });
     const status = section.getByRole("combobox", { name: "归档状态", ...exact });
     const all = [archiveTask, closed, cancelled];
@@ -83,13 +83,14 @@ test("R01 archive filters intersect and clear, preserving distinct overview empt
     async function rows(ids: string[]) {
       const links = section.getByRole("table").getByRole("link");
       await page.waitForFunction((hrefs) => {
-        const rows = Array.from(document.querySelectorAll("table tbody a"), (node) =>
-          node.getAttribute("href"),
+        const rows = Array.from(
+          document.querySelectorAll(".telemetry-archive-meta + .telemetry-table-frame tbody a"),
+          (node) => node.getAttribute("href"),
         );
         return JSON.stringify(rows.sort()) === JSON.stringify(hrefs);
       }, ids.map((id) => taskHref("alpha", id)).sort());
       expect(await links.count()).toBe(ids.length);
-      await shown(section.getByText(String(all.length), exact));
+      await shown(section.locator(".telemetry-archive-meta").getByText(String(ids.length), exact));
     }
 
     await rows(all);
@@ -104,7 +105,7 @@ test("R01 archive filters intersect and clear, preserving distinct overview empt
     await query.fill(cancelled);
     await shown(noMatches);
     expect(await section.getByRole("table").count()).toBe(0);
-    await shown(section.getByText("3", exact));
+    await shown(section.locator(".telemetry-archive-meta").getByText("0", exact));
     await status.selectOption("");
     await rows([cancelled]);
     await query.clear();
@@ -113,17 +114,22 @@ test("R01 archive filters intersect and clear, preserving distinct overview empt
     await page.waitForURL(fixture.origin + taskHref("alpha", closed));
     await shown(page.getByRole("heading", { name: "Shared archive report", ...exact }));
 
-    await page.getByRole("combobox", { name: "工作台", ...exact }).selectOption("bravo");
+    await page
+      .getByRole("navigation", { name: "工作台路径" })
+      .getByRole("link", { name: "工作台", ...exact })
+      .click();
+    await page.locator('a[href="/w/bravo"]').first().click();
     await page.waitForURL(fixture.origin + "/w/bravo");
     await shown(page.getByText("当前没有活动任务。", exact));
-    await shown(page.getByText("当前没有保留的归档任务。", exact));
-    expect(await noMatches.count()).toBe(0);
-    expect(await page.getByRole("heading", { name: "待办队列", ...exact }).count()).toBe(0);
-    expect(await page.locator(".attention-panel").count()).toBe(0);
+    await archiveToggle.click();
+    await shown(noMatches);
+    expect(await section.getByRole("table").count()).toBe(0);
+    expect(await page.getByRole("heading", { name: /待关注/ }).count()).toBe(0);
+    expect(await page.locator(".telemetry-attention").count()).toBe(0);
   });
 }, 30_000);
 
-test("R02 empty milestones, artifact folder and clean change range keep recovery navigation usable", async () => {
+test("R02 empty events, artifact folder and clean change range keep recovery navigation usable", async () => {
   await withPage(
     async (page, fixture, traffic) => {
       const { alpha, origin } = fixture;
@@ -150,15 +156,57 @@ test("R02 empty milestones, artifact folder and clean change range keep recovery
       const preview = "Recovered artifact heading";
       mkdirSync(join(alpha.path, ".workbench/specs", otherTask, "empty-folder"), { recursive: true });
       writeFixtureFile(join(alpha.path, ".workbench/runs", otherTask, file), "# " + preview + "\n");
-      // A normal task always has TASK_OPENED. Control just the milestone projection for the empty response.
+      // Missing required arrays are HTTP-success protocol failures, scoped to the requested panel.
+      let missing: "approvals" | "milestones" | null = "approvals";
       await page.route(origin + detailApi + otherTask, async (route) => {
         const response = await route.fetch();
         const detail: TaskDetail = await response.json();
-        await route.fulfill({ response, json: { ...detail, milestones: [] } satisfies TaskDetail });
+        expect(response.ok()).toBe(true);
+        expect(detail.task.task_id).toBe(otherTask);
+        if (missing) {
+          const malformed = { ...detail } as Partial<TaskDetail>;
+          delete malformed[missing];
+          await route.fulfill({ response, json: malformed });
+        } else {
+          // The ledger always has TASK_OPENED; control just the milestone projection for an empty result.
+          await route.fulfill({ response, json: { ...detail, milestones: [] } satisfies TaskDetail });
+        }
       });
-
       await page.goto(origin + taskHref("alpha", otherTask));
-      await shown(page.getByText("没有符合条件的里程碑。", exact));
+      const workflow = page.getByRole("tabpanel", { name: "门禁与进展", ...exact });
+      const toggle = workflow.getByText("完整任务证据", exact);
+      const evidence = toggle.locator("..");
+      const retry = evidence.getByRole("button", { name: "重试", ...exact });
+      await toggle.click();
+      for (const next of ["milestones", null] as const) {
+        await shown(evidence.getByRole("alert"));
+        await shown(retry);
+        await shown(workflow.getByRole("heading", { name: "Spec & Freeze", ...exact }));
+        await shown(workflow.getByRole("heading", { name: "Ship & Gaps", ...exact }));
+        expect(traffic.errors).toEqual([]);
+        missing = next;
+        const response = page.waitForResponse(
+          (response) => new URL(response.url()).pathname === detailApi + otherTask,
+        );
+        await retry.click();
+        expect((await response).status()).toBe(200);
+      }
+      await shown(evidence.getByText("没有符合条件的里程碑。", exact));
+      expect(await evidence.getByRole("alert").count()).toBe(0);
+      await page.getByRole("button", { name: "账本事件 ↗", ...exact }).click();
+      const emptyEvents = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return (
+          url.pathname === detailApi + otherTask + "/events" &&
+          url.searchParams.get("type") === "NO_MATCH_FIXTURE_EVENT"
+        );
+      });
+      await page.getByRole("textbox", { name: "事件类型", ...exact }).fill("NO_MATCH_FIXTURE_EVENT");
+      await page.getByRole("button", { name: "筛选", ...exact }).click();
+      const empty = await emptyEvents;
+      expect(empty.status()).toBe(200);
+      expect((await empty.json()).events).toEqual([]);
+      await shown(page.getByText("没有匹配的事件。", exact));
       await page.getByRole("tab", { name: "文件与事件", ...exact }).click();
       const files = page.getByRole("tabpanel", { name: "文件与事件", ...exact });
       await files.getByRole("button", { name: "规格与运行文件", ...exact }).click();
@@ -174,20 +222,24 @@ test("R02 empty milestones, artifact folder and clean change range keep recovery
       await shown(changes.getByText("此范围内没有文件变更。", exact));
       expect(traffic.paths.filter(({ pathname }) => pathname.endsWith("/diff"))).toHaveLength(0);
       expect(await page.getByRole("heading", { name: preview, ...exact }).count()).toBe(0);
-      await page.getByRole("link", { name: "工作台总览", ...exact }).click();
+      await page.getByRole("navigation", { name: "工作台路径" }).locator('a[href="/w/alpha"]').click();
       await page.waitForURL(origin + "/w/alpha");
       await page.getByRole("link", { name: primaryTask, ...exact }).click();
       await shown(page.getByRole("tabpanel", { name: "门禁与进展", ...exact }));
+      await page.getByText("完整任务证据", exact).click();
       await shown(page.getByRole("button", { name: "原始事件", ...exact }).first());
       expect(await page.getByText("没有符合条件的里程碑。", exact).count()).toBe(0);
+      await page.getByRole("button", { name: "账本事件 ↗", ...exact }).click();
+      await shown(page.getByText("TASK_OPENED", exact).first());
+      expect(await page.getByText("没有匹配的事件。", exact).count()).toBe(0);
     },
     { localGit: true },
   );
 }, 30_000);
 
-test("R05 applying saved and system themes leaves observed API request counts unchanged", async () => {
+test("R05 applying saved themes leaves observed API request counts unchanged", async () => {
   await withPage(async (page, fixture, traffic) => {
-    const theme = page.getByRole("combobox", { name: "显示主题", ...exact });
+    const theme = page.getByRole("button", { name: "显示主题", ...exact });
     const apiPaths = () => traffic.paths.filter(({ pathname }) => pathname.startsWith("/api/"));
     const assertTheme = (wanted: string) =>
       page.waitForFunction((value) => document.documentElement.dataset.theme === value, wanted);
@@ -211,15 +263,17 @@ test("R05 applying saved and system themes leaves observed API request counts un
     await page.goto(fixture.origin + taskHref("alpha") + "?tab=sessions");
     await settledTask();
     await assertTheme("light");
-    await themeWithoutRequests("dark", () => theme.selectOption("dark"));
+    await themeWithoutRequests("dark", () => theme.click());
     await page.reload();
     await settledTask();
     await assertTheme("dark");
-    expect(await theme.inputValue()).toBe("dark");
-    await themeWithoutRequests("light", () => theme.selectOption("light"));
-    await themeWithoutRequests("light", () => theme.selectOption("system"));
-    await themeWithoutRequests("dark", () => page.emulateMedia({ colorScheme: "dark" }));
-    await themeWithoutRequests("light", () => page.emulateMedia({ colorScheme: "light" }));
+    expect(await theme.getAttribute("aria-pressed")).toBe("true");
+    await themeWithoutRequests("light", () => theme.click());
+    await page.reload();
+    await settledTask();
+    await assertTheme("light");
+    expect(await theme.getAttribute("aria-pressed")).toBe("false");
+    await themeWithoutRequests("light", () => page.emulateMedia({ colorScheme: "dark" }));
   });
 }, 30_000);
 

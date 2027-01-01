@@ -1,7 +1,10 @@
+import { InteractionControlledDetails, InteractionRegion } from "../interaction-state";
 import { ChevronDown, FileText } from "../icons";
 import { BindingLine, DataBlock, GateStatus, Section, stageNames, State, timestamp } from "../components";
 import type { Evidence, TaskDetail } from "../contracts";
 import type { ModuleProps } from "../registry/types";
+import { InteractionDetails } from "../interaction-state";
+import { specDrift } from "../shared/spec-drift";
 import { ClosureNote, gateEvidence, HistoryHint } from "./evidence-history";
 import { AdvancementHistory, ApprovalHistory, bindingKey, PhaseHistory } from "./task-summary-history";
 
@@ -11,7 +14,7 @@ export { MilestoneTimeline } from "./task-summary-timeline";
 function Missing({ values }: { values: string[] }) {
   return (
     values.length > 0 && (
-      <ul class="gap-list">
+      <ul className="gap-list">
         {values.map((reason, index) => (
           <li key={index}>{reason}</li>
         ))}
@@ -29,19 +32,19 @@ export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: Modu
       <Section title="历史记录">
         {closure && <ClosureNote closure={closure} />}
         {detail.phase && <PhaseHistory phase={detail.phase} />}
-        <div class="gate-extras">
-          <details>
+        <div className="gate-extras">
+          <InteractionDetails stateKey="detail.history.review">
             <summary>评审记录</summary>
             <ReviewGate detail={detail} />
-          </details>
-          <details>
+          </InteractionDetails>
+          <InteractionDetails stateKey="detail.history.verify">
             <summary>验证记录</summary>
             <EvidenceTable evidence={detail.verification} verification />
-          </details>
-          <details>
+          </InteractionDetails>
+          <InteractionDetails stateKey="detail.history.ship">
             <summary>交付记录</summary>
             <EvidenceTable evidence={detail.delivery} />
-          </details>
+          </InteractionDetails>
           <AdvancementHistory detail={detail} />
           <ApprovalHistory approvals={detail.approvals} />
         </div>
@@ -57,15 +60,16 @@ export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: Modu
     <Section title="门禁矩阵">
       {closure && <ClosureNote closure={closure} />}
       {detail.phase && <PhaseHistory phase={detail.phase} />}
-      <div class="gate-list">
+      <div className="gate-list">
         {detail.stages.map((stage) => {
           const kind = gateEvidence(stage.id);
           const taskHistory = kind && detail.evidence_summary?.[kind];
           return (
-            <details
+            <InteractionControlledDetails
+              stateKey={`gate.summary.${stage.id}`}
               id={`gate-${stage.id}`}
               key={stage.id}
-              class="gate"
+              className="gate"
               open={gateOpen?.[stage.id] ?? (stage.state === "fail" || stage.state === "insufficient")}
             >
               <summary
@@ -77,13 +81,13 @@ export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: Modu
               >
                 <strong>{stageNames[stage.id]}</strong>
                 <GateStatus id={stage.id} state={stage.state} endpoint={closure?.endpoint} />
-                <span class="mono muted">{stage.missing.length} 项缺口</span>
+                <span className="mono muted">{stage.missing.length} 项缺口</span>
                 <ChevronDown size={17} />
               </summary>
-              <div class="gate-content">
+              <div className="gate-content">
                 <Missing values={stage.missing} />
                 {taskHistory && kind && (
-                  <div class="gate-task-history">
+                  <div className="gate-task-history">
                     <HistoryHint kind={kind} history={taskHistory} expanded />
                   </div>
                 )}
@@ -91,8 +95,8 @@ export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: Modu
                   const history =
                     kind && attachmentHistory.get(bindingKey(binding.repo, binding.branch))?.[kind];
                   return (
-                    <div class="gate-binding" key={index}>
-                      <div class="gate-binding-header">
+                    <div className="gate-binding" key={index}>
+                      <div className="gate-binding-header">
                         <BindingLine
                           repo={binding.repo}
                           branch={binding.branch}
@@ -111,21 +115,21 @@ export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: Modu
                 {stage.id === "verify" && <EvidenceTable evidence={detail.verification} verification />}
                 {stage.id === "ship" && <EvidenceTable evidence={detail.delivery} />}
               </div>
-            </details>
+            </InteractionControlledDetails>
           );
         })}
       </div>
-      <div class="gate-extras">
+      <div className="gate-extras">
         {readiness && (
-          <details>
+          <InteractionDetails stateKey="detail.readiness">
             <summary>就绪详情</summary>
             <Missing values={readiness.missing} />
             {readiness.attachments.length === 0 && (
-              <p class="muted">{closure ? "没有仓库挂载。" : "没有可核对的仓库挂载。"}</p>
+              <p className="muted">{closure ? "没有仓库挂载。" : "没有可核对的仓库挂载。"}</p>
             )}
             {readiness.attachments.map((binding, index) => (
-              <div class="gate-binding" key={index}>
-                <div class="gate-binding-header">
+              <div className="gate-binding" key={index}>
+                <div className="gate-binding-header">
                   <BindingLine
                     repo={binding.repo}
                     branch={binding.branch}
@@ -137,14 +141,16 @@ export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: Modu
                 {binding.reason && <p>{binding.reason}</p>}
                 {binding.result && <Missing values={binding.result.missing} />}
                 {binding.result && (
-                  <details>
+                  <InteractionDetails
+                    stateKey={`detail.readiness.${bindingKey(binding.repo, binding.branch)}`}
+                  >
                     <summary>{closure ? "关账就绪记录" : "完整就绪记录"}</summary>
                     <DataBlock value={binding.result} />
-                  </details>
+                  </InteractionDetails>
                 )}
               </div>
             ))}
-          </details>
+          </InteractionDetails>
         )}
         <AdvancementHistory detail={detail} />
         <ApprovalHistory approvals={detail.approvals} />
@@ -153,17 +159,18 @@ export function GateMatrix({ task: detail, openDig, gateOpen, toggleGate }: Modu
   );
 }
 
-function SpecGate({ detail, openDig }: { detail: TaskDetail; openDig: ModuleProps["openDig"] }) {
+/** Show the confirmed specification and its recorded audit details. */
+export function SpecGate({ detail, openDig }: { detail: TaskDetail; openDig: ModuleProps["openDig"] }) {
   const { closure, spec, assumptions, tech_stack: techStack } = detail;
   if (!spec) return null;
   const lockedTests = Object.keys(spec.locked_test_files ?? {});
   const specState = detail.stages.find(({ id }) => id === "spec")?.state;
-  let drift = spec.drift_detected ? "已发现" : "未发现";
-  if (closure && !spec.drift_detected && specState !== "pass")
-    drift = specState === "not_applicable" ? "不适用" : "未核验";
+  const drift = { detected: "已发现", clear: "未发现", not_applicable: "不适用", unchecked: "未核验" }[
+    specDrift(spec.drift_detected, specState)
+  ];
   return (
-    <div class="spec-gate">
-      <div class="spec-meta">
+    <div className="spec-gate">
+      <div className="spec-meta">
         <span>
           规格状态 <code>{spec.state ?? "未知"}</code>
         </span>
@@ -186,7 +193,11 @@ function SpecGate({ detail, openDig }: { detail: TaskDetail; openDig: ModuleProp
         <span>
           漂移 <code>{drift}</code>
         </span>
-        <button class="control" type="button" onClick={() => openDig({ kind: "artifact", scope: "spec" })}>
+        <button
+          className="control"
+          type="button"
+          onClick={() => openDig({ kind: "artifact", scope: "spec" })}
+        >
           <FileText size={15} />
           查看规格文件
         </button>
@@ -199,34 +210,34 @@ function SpecGate({ detail, openDig }: { detail: TaskDetail; openDig: ModuleProp
         </p>
       )}
       {lockedTests.length > 0 && (
-        <details>
+        <InteractionDetails stateKey="detail.spec.locked-tests">
           <summary>锁定测试文件</summary>
           <Missing values={lockedTests} />
-        </details>
+        </InteractionDetails>
       )}
-      <details>
+      <InteractionDetails stateKey="detail.spec.assumptions">
         <summary>假设与缺失输入</summary>
         <DataBlock value={assumptions} />
-      </details>
-      <details>
+      </InteractionDetails>
+      <InteractionDetails stateKey="detail.spec.tech-stack">
         <summary>技术栈核对</summary>
         <DataBlock value={techStack} />
-      </details>
+      </InteractionDetails>
     </div>
   );
 }
 
 function ReviewGate({ detail }: { detail: TaskDetail }) {
-  if (detail.reviews.length === 0) return <p class="muted">没有评审记录。</p>;
+  if (detail.reviews.length === 0) return <p className="muted">没有评审记录。</p>;
   return (
-    <div class="plain-list">
+    <div className="plain-list">
       {detail.reviews.map((review, index) => {
         const reportRoles =
           review.recorded === null
             ? [...new Set(review.result?.flatMap(({ role }) => (role ? [role] : [])))]
             : [];
         return (
-          <div class="gate-binding" key={index}>
+          <div className="gate-binding" key={index}>
             <BindingLine
               repo={review.repo}
               branch={review.branch}
@@ -253,7 +264,7 @@ function ReviewGate({ detail }: { detail: TaskDetail }) {
             {review.review_waivers && review.review_waivers.length > 0 && (
               <>
                 <p>关账采纳的评审风险豁免</p>
-                <ul class="plain-list">
+                <ul className="plain-list">
                   {review.review_waivers.map(({ waiver_id, review_seq, role, status }) => (
                     <li key={waiver_id}>
                       <code>{waiver_id}</code> · <code>{role}</code> · 评审 <code>#{review_seq}</code> ·{" "}
@@ -264,10 +275,12 @@ function ReviewGate({ detail }: { detail: TaskDetail }) {
               </>
             )}
             {review.result != null && (
-              <details>
+              <InteractionDetails
+                stateKey={`detail.review.${JSON.stringify([review.repo, review.branch, review.head_sha, review.freeze_seq])}`}
+              >
                 <summary>评审结果</summary>
                 <DataBlock value={review.result} />
-              </details>
+              </InteractionDetails>
             )}
           </div>
         );
@@ -277,10 +290,16 @@ function ReviewGate({ detail }: { detail: TaskDetail }) {
 }
 
 function EvidenceTable({ evidence, verification = false }: { evidence: Evidence[]; verification?: boolean }) {
-  if (evidence.length === 0) return <p class="muted">没有回执记录。</p>;
+  if (evidence.length === 0) return <p className="muted">没有回执记录。</p>;
   return (
-    <div class="table-scroll" role="region" aria-label="门禁回执" tabIndex={0}>
-      <table class="table data-table evidence-table">
+    <InteractionRegion
+      stateKey={JSON.stringify(["gates.receipts", verification])}
+      className="table-scroll"
+      role="region"
+      aria-label="门禁回执"
+      tabIndex={0}
+    >
+      <table className="table data-table evidence-table">
         <caption>回执记录</caption>
         <thead>
           <tr>
@@ -300,35 +319,35 @@ function EvidenceTable({ evidence, verification = false }: { evidence: Evidence[
               <td>
                 <code>{row.stage}</code>
                 {row.verification_profile && (
-                  <div class="muted">
+                  <div className="muted">
                     计划 <code>{row.verification_profile}</code>
                   </div>
                 )}
                 {row.non_inherited_reason && (
-                  <div class="muted non-inherited-diagnostic">
+                  <div className="muted non-inherited-diagnostic">
                     <code>{row.non_inherited_reason}</code>
                     {row.non_inherited_detail && <span> {row.non_inherited_detail}</span>}
                   </div>
                 )}
-                {row.summary && <div class="muted">{row.summary}</div>}
+                {row.summary && <div className="muted">{row.summary}</div>}
                 {row.blocked_by && (
-                  <div class="muted">
+                  <div className="muted">
                     依赖 <code>{row.blocked_by.join(", ")}</code>
                   </div>
                 )}
                 {row.reused && (row.reused_from_seq || row.reused_from_sha) && (
-                  <div class="muted">
+                  <div className="muted">
                     来源 <code>#{row.reused_from_seq ?? "—"}</code> ·{" "}
                     <code>{row.reused_from_sha ?? "—"}</code>
                   </div>
                 )}
                 {row.prior_pass_seq && row.prior_pass_sha && (
-                  <div class="muted">
+                  <div className="muted">
                     历史实跑 <code>#{row.prior_pass_seq}</code> · <code>{row.prior_pass_sha}</code>
                   </div>
                 )}
                 {row.waiver_id && (
-                  <div class="muted">
+                  <div className="muted">
                     豁免 <code>{row.waiver_id}</code> · 退出码 <code>{row.exit_code ?? "—"}</code>
                   </div>
                 )}
@@ -344,6 +363,6 @@ function EvidenceTable({ evidence, verification = false }: { evidence: Evidence[
           ))}
         </tbody>
       </table>
-    </div>
+    </InteractionRegion>
   );
 }

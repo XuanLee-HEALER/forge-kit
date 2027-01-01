@@ -1,5 +1,6 @@
+import { InteractionDetails } from "../../interaction-state";
 import { ChevronRight } from "../../icons";
-import { Fragment } from "preact";
+import { Fragment } from "react";
 import { timestamp } from "../../components";
 import type { RawItem, StructuredItem } from "../../contracts";
 import { MarkdownView } from "../../shared/markdown-view";
@@ -14,75 +15,90 @@ function excerpt(value: string): string {
 }
 
 function Truncated() {
-  return <span class="transcript-flag warning-note">已截断</span>;
+  return <span className="transcript-flag warning-note">已截断</span>;
 }
 
 function ReasoningBadge({ count }: { count?: number }) {
   if (!count) return null;
   const description = `${count} 条加密记录`;
   return (
-    <span class="transcript-flag reasoning-badge" title={description}>
+    <span className="transcript-flag reasoning-badge" title={description}>
       <span aria-hidden="true">{count === 1 ? "推理" : `推理 ×${count}`}</span>
-      <span class="visually-hidden">推理，{description}</span>
+      <span className="visually-hidden">推理，{description}</span>
     </span>
   );
 }
 
-function ToolCard({ item }: { item: StructuredItem }) {
+function ToolCard({ item, sessionId }: { item: StructuredItem; sessionId: string }) {
   return (
-    <details class="transcript-record transcript-tool">
+    <InteractionDetails
+      stateKey={`transcript.tool.${sessionId}.${item.line}`}
+      className="transcript-record transcript-tool"
+    >
       <summary>
         <ChevronRight size={15} aria-hidden="true" />
         <strong>{item.tool_name ?? "工具调用"}</strong>
         <ReasoningBadge count={item.reasoning_count} />
-        {item.failed && <span class="transcript-flag failure-flag">失败</span>}
+        {item.failed && <span className="transcript-flag failure-flag">失败</span>}
         {item.truncated && <Truncated />}
-        <code class="transcript-excerpt">{excerpt(display(item.arguments))}</code>
+        <code className="transcript-excerpt">{excerpt(display(item.arguments))}</code>
         {item.ts && <time dateTime={item.ts}>{timestamp(item.ts)}</time>}
       </summary>
-      <div class="transcript-details">
+      <div className="transcript-details">
         <h4>参数</h4>
-        <pre class="data-block">{display(item.arguments, true)}</pre>
+        <pre className="data-block">{display(item.arguments, true)}</pre>
         <h4>输出</h4>
-        <pre class="data-block">{display(item.output, true)}</pre>
+        <pre className="data-block">{display(item.output, true)}</pre>
       </div>
-    </details>
+    </InteractionDetails>
   );
 }
 
-function StructuredRecord({ item }: { item: StructuredItem }) {
-  if (item.kind === "tool_call") return <ToolCard item={item} />;
+function StructuredRecord({ item, sessionId }: { item: StructuredItem; sessionId: string }) {
+  if (item.kind === "tool_call") return <ToolCard item={item} sessionId={sessionId} />;
 
   const name = { user_message: "用户", agent_message: "助手", lifecycle: "会话事件" }[item.kind];
   return (
-    <article class="transcript-record" data-record-kind={item.kind}>
+    <article className="transcript-record" data-record-kind={item.kind}>
       <header>
         <strong>{name}</strong>
         {item.kind === "agent_message" && <ReasoningBadge count={item.reasoning_count} />}
-        {item.failed && <span class="transcript-flag failure-flag">失败</span>}
+        {item.failed && <span className="transcript-flag failure-flag">失败</span>}
         {item.truncated && <Truncated />}
         {item.ts && <time dateTime={item.ts}>{timestamp(item.ts)}</time>}
       </header>
       {item.text &&
         (item.kind === "agent_message" ? (
-          <MarkdownView text={item.text} markdown={item.markdown} />
+          <MarkdownView
+            evidenceKey={JSON.stringify(["transcript", sessionId, item.line])}
+            text={item.text}
+            markdown={item.markdown}
+          />
         ) : (
-          <p class="transcript-text">{item.text}</p>
+          <p className="transcript-text">{item.text}</p>
         ))}
     </article>
   );
 }
 
 /** Display redacted records in server order with a divider when the turn changes. */
-export function StructuredRecords({ items }: { items: StructuredItem[] }) {
+export function StructuredRecords({
+  items,
+  sessionId = "",
+}: {
+  items: StructuredItem[];
+  sessionId?: string;
+}) {
   return (
-    <div aria-label="结构化转录" class="transcript-records">
+    <div aria-label="结构化转录" className="transcript-records">
       {items.map((item, index) => (
         <Fragment key={item.line}>
           {(index === 0 || item.turn_index !== items[index - 1].turn_index) && (
-            <p class="transcript-turn">{item.turn_index == null ? "轮次未知" : `第 ${item.turn_index} 轮`}</p>
+            <p className="transcript-turn">
+              {item.turn_index == null ? "轮次未知" : `第 ${item.turn_index} 轮`}
+            </p>
           )}
-          <StructuredRecord item={item} />
+          <StructuredRecord item={item} sessionId={sessionId} />
         </Fragment>
       ))}
     </div>
@@ -90,22 +106,25 @@ export function StructuredRecords({ items }: { items: StructuredItem[] }) {
 }
 
 /** Display bounded, redacted JSONL as individually expandable lines. */
-export function RawRecords({ items }: { items: RawItem[] }) {
+export function RawRecords({ items, sessionId = "" }: { items: RawItem[]; sessionId?: string }) {
   return (
-    <ol aria-label="Raw JSONL 转录" class="transcript-records raw-records mono">
+    <ol aria-label="Raw JSONL 转录" className="transcript-records raw-records mono">
       {items.map((item) => (
         <li key={item.line}>
-          <details class="transcript-record">
+          <InteractionDetails
+            stateKey={`transcript.raw.${sessionId}.${item.line}`}
+            className="transcript-record"
+          >
             <summary>
               <ChevronRight size={15} aria-hidden="true" />
               <span>#{item.line}</span>
               <strong>{item.type}</strong>
               {item.truncated && <Truncated />}
-              <code class="transcript-excerpt">{excerpt(display(item.payload))}</code>
+              <code className="transcript-excerpt">{excerpt(display(item.payload))}</code>
               {item.ts && <time dateTime={item.ts}>{timestamp(item.ts)}</time>}
             </summary>
-            <pre class="data-block">{JSON.stringify(item.payload, null, 2)}</pre>
-          </details>
+            <pre className="data-block">{JSON.stringify(item.payload, null, 2)}</pre>
+          </InteractionDetails>
         </li>
       ))}
     </ol>

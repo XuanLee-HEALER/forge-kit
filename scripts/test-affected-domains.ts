@@ -14,6 +14,7 @@ export const docsSourceTests = [
   "tests/portable/package.test.ts",
   "tests/rex/capability-docs.test.ts",
   "tests/rex/docs.test.ts",
+  "tests/rex/review-notify.test.ts",
   "tests/ui/launch.test.ts",
   "tests/ui/service-cli.test.ts",
   "tests/upgrade/review-controller-installation.test.ts",
@@ -365,6 +366,7 @@ export const testDomains: readonly [readonly string[], readonly string[]][] = [
     ["src/cli/ledger/commands-task-evidence.ts"],
     ["guard", "hooks", "instance", "ship", "ui", "upgrade", "verify"],
   ],
+  [["src/cli/ledger/cli-evidence.ts", "src/cli/ledger/commands-task-evidence.ts"], ["rex"]],
   [["src/ledger/domain-queries/task-history.ts"], ["cli", "instance", "upgrade", "verify"]],
   [["src/cli/ledger/stats.ts"], ["upgrade"]],
   [["src/ledger/domain-queries/stats.ts"], ["cli", "upgrade"]],
@@ -484,7 +486,10 @@ export const testDomains: readonly [readonly string[], readonly string[]][] = [
 // These files have narrow consumers reached through subprocesses or shared test
 // infrastructure. Do not walk their reverse import graph through the test engines.
 export const localTestMappings: readonly [readonly string[], readonly string[]][] = [
-  [["scripts/build-ui.ts"], ["tests/workbench/distribution.test.ts"]],
+  [
+    ["scripts/build-ui.ts"],
+    ["tests/workbench/distribution.test.ts", "tests/workbench/standalone-book.test.ts"],
+  ],
   [
     ["scripts/test-suite-weights.ts"],
     [

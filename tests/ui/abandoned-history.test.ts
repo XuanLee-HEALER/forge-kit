@@ -80,9 +80,14 @@ test("A3 real browser distinguishes abandoned and closed in archive list and tas
         const page = await browser.newPage();
         await page.goto(f.origin + "/w/alpha");
         const section = (name: string) =>
-          page.locator("section").filter({ has: page.getByRole("heading", { name, exact: true }) });
+          page
+            .locator("section")
+            .filter({ has: page.getByRole("heading", { name: new RegExp("^" + name) }) });
         const active = section("活动任务");
-        const archive = section("归档任务");
+        const archive = page
+          .locator("section")
+          .filter({ has: page.getByRole("button", { name: /归档账本/ }) });
+        await archive.getByRole("button", { name: /归档账本/ }).click();
         const abandoned = archive.getByRole("link", { name: /Abandoned fixture/ });
         await abandoned.waitFor();
         expect(await active.getByText("Abandoned fixture", { exact: true }).count()).toBe(0);

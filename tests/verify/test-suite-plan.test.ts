@@ -52,6 +52,7 @@ const serialUi = [
   "session-http",
   "session-sse",
   "sse-updates",
+  "workflow-waiver-browser",
 ].map((name) => `tests/ui/${name}.test.ts`);
 const serial = [
   "tests/guard/default-branch.test.ts",

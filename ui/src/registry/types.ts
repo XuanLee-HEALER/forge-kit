@@ -1,5 +1,8 @@
-import type { ComponentType } from "preact";
+import type { ComponentType } from "react";
 import type { ChangeMode, Overview, StageId, TaskDetail, Topic } from "../contracts";
+
+import type { WorkflowData } from "../pipeline/types";
+import type { WorkspaceData } from "../telemetry/types";
 
 export const taskTabs = {
   overview: "门禁与进展",
@@ -28,9 +31,16 @@ export interface ModuleProps {
   revision: number;
   /** Shared revision for the task session snapshot used by the tree and inspector. */
   sessionRevision?: number;
+  /** Delay the initial session tree read until the task stream observes it. */
+  sessionObservationPending?: boolean;
   /** Changes when continuity with the live stream is lost or restored. */
   connectionRevision?: number;
+  /** Accepted primary projection for the instance workspace. */
+  workspace?: WorkspaceData;
+  /** Accepted primary projection for the task workspace. */
+  workflow?: WorkflowData;
   overview?: Overview;
+  /** Legacy detail, supplied to open L3 evidence modules. */
   task?: TaskDetail;
   gateOpen?: Partial<Record<StageId, boolean>>;
   toggleGate?: (stage: StageId) => void;
@@ -48,5 +58,7 @@ export type UiModule = {
   /** Defer mounting a closed module within its active workspace. */
   lazy: boolean;
   topics: readonly Topic[];
+  /** L3 extensions receive legacy detail when open unless they opt out. */
+  needsTaskDetail?: boolean;
   component: ComponentType<ModuleProps>;
 } & ({ slot: "artifacts"; artifactView: ArtifactView } | { slot: Exclude<Slot, "artifacts"> });

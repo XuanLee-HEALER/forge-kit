@@ -1,4 +1,4 @@
-import { useState } from "preact/hooks";
+import { useInteractionState } from "../../interaction-state";
 import { type Resource, useResource } from "../../client";
 import type { ChangeList, ChangeMode, Topic } from "../../contracts";
 
@@ -33,13 +33,17 @@ export function useChangeRequest(
   revision: number,
   connectionRevision?: number,
 ) {
-  const [request, setRequest] = useState<ChangeRequest>({
-    scope,
-    scopeVersion: 0,
-    version: 0,
-    observedRevision: revision,
-    observedConnection: connectionRevision,
-  });
+  const [request, setRequest] = useInteractionState<ChangeRequest>(
+    "changes.request",
+    {
+      scope,
+      scopeVersion: 0,
+      version: 0,
+      observedRevision: revision,
+      observedConnection: connectionRevision,
+    },
+    ({ previousControls, refreshing, ...selectors }) => selectors,
+  );
   const params = changeParameters(request.scope);
   const list = useResource<ChangeList>(`${base}/changes?${params}`, request.version);
   const ready =

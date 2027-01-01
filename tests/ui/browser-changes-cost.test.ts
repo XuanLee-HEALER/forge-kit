@@ -76,6 +76,9 @@ async function withPage(
   const fixture = browserFixture(build.dist);
   const proxy = snapshotProxy(fixture.origin);
   const context = await browser.newContext({ viewport: { width: 1360, height: 820 }, colorScheme: theme });
+  await context.addInitScript((value) => {
+    if (location.protocol === "http:") localStorage.setItem("forge-ui-theme", value);
+  }, theme);
   try {
     await fixture.start();
     const page = await context.newPage();
@@ -196,7 +199,7 @@ for (const theme of ["light", "dark"] as const) {
     await withPage(theme, "B01", async ({ page, fixture, traffic }) => {
       await page.goto(`${fixture.origin}/w/alpha`);
       await page
-        .locator(".task-card-heading")
+        .locator(".telemetry-workspace-table")
         .getByRole("link", { name: primaryTask, ...exact })
         .click();
       await page.waitForURL(`${fixture.origin}${taskHref("alpha")}`);
@@ -513,17 +516,26 @@ test("T06 M3 B02 built comparison scopes, superseded responses, real SSE and man
     writeFixtureFile(database, "Browser M3 simulated corrupt database");
     try {
       await waitFrame(page, "instance.health", { available: false });
-      await show(waiting);
+      await show(page.getByRole("alert").first());
+      await patch(dialog).waitFor({ state: "detached" });
+      expect(await dialog.getByText("working updated patch", exact).count()).toBe(0);
       await verifyUnchanged("instance.health unavailable", beforeHealth);
     } finally {
       renameSync(`${database}.m3-backup`, database);
     }
     await waitFrame(page, "instance.health", { available: true });
-    await verifyUnchanged("instance.health recovered", beforeHealth);
-    await show(patch(dialog).getByText("working updated patch"));
+    // A withdrawn binding must establish current workflow identity before Git evidence may be opened again.
+    await show(title(page, primaryTask));
+    await show(leaf(dialog, sameFile));
+    expect(diffCount(traffic)).toBe(beforeHealth.diff);
+    await emptySelection(dialog);
+    await switchScope(() => button(dialog, "工作区").click(), { mode: "working", repo: "." });
+    await getPatch("working updated patch");
 
     const beforeReconnect = counts();
-    const detail = page.waitForResponse((response) => new URL(response.url()).pathname === taskApi);
+    const detail = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === taskApi + "/workflow",
+    );
     proxy.disconnect();
     await page.waitForFunction(() =>
       (Reflect.get(window, "m3TestFrames") as { topic: string }[]).some(({ topic }) => topic === "error"),
@@ -624,9 +636,9 @@ test("M3 B03 built cost navigation, concrete windows, lazy panels and existing t
   await withPage("light", "B03", async ({ page, fixture, traffic }) => {
     const url = fixture.origin + costHref;
     await page.goto(`${fixture.origin}/w/alpha`);
-    const nav = page.getByRole("navigation", { name: "工作台页面" });
-    const overviewLink = nav.getByRole("link", { name: "总览", ...exact });
-    const costLink = nav.getByRole("link", { name: "成本与返工", ...exact });
+    const nav = page.getByRole("navigation", { name: "工作台路径" });
+    const overviewLink = nav.locator('a[href="/w/alpha"]');
+    const costLink = page.getByRole("banner").getByRole("link", { name: "成本与返工", ...exact });
     await show(overviewLink);
     expect(await overviewLink.getAttribute("aria-current")).toBe("page");
     const instanceCost = `${instanceApi}/cost`;
@@ -821,7 +833,7 @@ test("M3 B04 registered task modules use frozen slots, subscriptions and lazy mo
     await selectFile(diff, sameFile);
     await show(patch(diff));
     await activate(page, "门禁与进展");
-    await show(title(page, "门禁矩阵"));
+    await show(title(page, "Spec & Freeze"));
     await settleFrames(page);
     expect([listCount(traffic), diffCount(traffic), count(traffic, `${taskApi}/cost`)]).toEqual([1, 1, 0]);
     const cost = await activate(page, "成本");
