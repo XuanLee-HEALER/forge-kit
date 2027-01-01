@@ -269,10 +269,35 @@ test("B02 English and Chinese landing pages provide the same badges, install and
     expect(chinese).toContain(item);
 });
 
+test("T07 Book defines each risk level used for ordinary review decisions", () => {
+  const review = read("docs/src/02-workflow/review-and-security.md");
+  const ordinary = review.split(/^## 交付前的独立防护核对$/m)[0];
+  const definitions = [
+    {
+      rule: /^\| L1 \|[^|\n]*预期操作[^|\n]*常见失败[^|\n]*\|$/m,
+      missing: ["预期操作", "常见失败"],
+    },
+    { rule: /^\| L2 \|[^|\n]*自然误操作[^|\n]*\|$/m, missing: ["自然误操作"] },
+    {
+      rule: /^\| L3 \|[^|\n]*真实业务路径[^|\n]*不可逆[^|\n]*数据损坏[^|\n]*丢失[^|\n]*冻结核心不变量[^|\n]*硬红线[^|\n]*\|$/m,
+      missing: ["真实业务路径", "不可逆", "数据损坏", "丢失", "冻结核心不变量", "硬红线"],
+    },
+  ];
+  for (const { rule, missing } of definitions) {
+    expect(ordinary, rule.source).toMatch(rule);
+    for (const term of missing) {
+      const definition = ordinary.match(rule)![0];
+      expect(ordinary.replace(definition, definition.replace(term, "")), term).not.toMatch(rule);
+    }
+  }
+});
+
 test("T08 Book describes independent external PR triage and its installed playbook", () => {
   const review = read("docs/src/02-workflow/review-and-security.md");
   const section = review.split(/^## 外部 PR 评审$/m)[1]?.split(/^## /m)[0];
   expect(section).toBeDefined();
+  const mustFix = /真实 L1[^。]*硬红线[^。]*Must-Fix/;
+  const internalReview = /内部[^。]*review-plan[^。]*固定 Git 范围[^。]*独立评审角色/;
   for (const concept of [
     /pr-triage/,
     /五条规则/,
@@ -281,15 +306,21 @@ test("T08 Book describes independent external PR triage and its installed playbo
     /严重度标签和渲染措辞只作评论文本/,
     /四关[^\n]*真实入口(?:与|及)频次.*最坏损失与自愈.*根治.*架构归属与成本副作用/,
     /理论(?:问题|可达).*Won't-Fix/,
-    /(?:真实 L1|硬红线)[^\n]*Must-Fix|Must-Fix[^\n]*(?:真实 L1|硬红线)/,
+    mustFix,
     /Cheap-Fix/,
     /Doc-Only/,
     /Invalid/,
     /首轮只读.*(?:暂停|停等)/,
     /修改与外发分别获准/,
-    /内部评审.*固定范围/,
+    internalReview,
   ])
     expect(section, concept.source).toMatch(concept);
+  for (const missing of ["真实 L1", "硬红线"]) {
+    expect(section?.replace(missing, ""), missing).not.toMatch(mustFix);
+  }
+  for (const missing of ["review-plan", "独立评审角色"]) {
+    expect(section?.replace(missing, ""), missing).not.toMatch(internalReview);
+  }
   expect(section).not.toContain("references/risk-rubric.md");
   expect(section).toMatch(/软熔断与硬损失.*近似计数或缓存出错即放行的尽力而为.*不能凭.*预算.*升级/);
   expect(section).toMatch(/实际硬计费、权益或配额损失独立说明/);
