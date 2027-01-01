@@ -16,12 +16,12 @@ ForgeKit 便携包包含 CLI、Observatory 本地服务与界面、离线书及�
 
 3. 确认安装器报告入口和安装路径，且版本命令正常输出。可按[三分钟上手](quick-start.md)初始化工作台。
 
-本书对应 v0.13.34 源码基线；下面以已发布的 v0.13.28 归档演示指定版本的操作。新版本需正式发布后才能通过发行标签下载。
+本书对应 v0.13.34 源码基线。正式发布后才能通过发行标签下载 v0.13.34，届时可用以下命令安装指定版本；发布前请使用下文的本地归档安装方式。
 
 ```sh
 curl -fsSLO "https://github.com/${release_repo}/releases/latest/download/install.sh"
 bash install.sh --help
-bash install.sh --version v0.13.28 --prefix "$HOME/.local/share/forge-kit" --bin-dir "$HOME/.local/bin"
+bash install.sh --version v0.13.34 --prefix "$HOME/.local/share/forge-kit" --bin-dir "$HOME/.local/bin"
 ```
 
 显式参数优先于环境变量。默认安装路径与入口如下。
@@ -75,11 +75,11 @@ forge skill install --force --json
 
 ## 离线安装与完整性检查
 
-从公开 Releases 页面获取对应安装脚本、归档及同名摘要文件。在能够访问这些本地文件的目录中运行命令。
+正式发布后，从公开 Releases 页面获取对应安装脚本、归档及同名摘要文件。发布前须从 v0.13.34 源码完成构建与打包（见[自举维护](../99-appendix/architecture-and-maintenance.md)），取得 `dist-release/` 中的这三份配套文件。进入包含这些本地文件的目录后执行命令。
 
 ```sh
-shasum -a 256 -c forge-kit-v0.13.28-darwin.tar.gz.sha256
-bash install.sh --local forge-kit-v0.13.28-darwin.tar.gz
+shasum -a 256 -c forge-kit-v0.13.34-darwin.tar.gz.sha256
+bash install.sh --local forge-kit-v0.13.34-darwin.tar.gz
 ```
 
 如果摘要文件另存，可加 `--sha256 /path/to/checksum`；该安装方式不会访问远端。在线与离线均在解压前校验 SHA-256、归档成员及版本，验证实际解压树和 CLI 输出后再切换入口。同源摘要可以检验内容一致性，独立签名还需要另行建立信任。
