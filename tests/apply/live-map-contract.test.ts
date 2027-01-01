@@ -20,7 +20,7 @@ test("INV-06/09 effective Skill and README expose the live-map commands", () => 
     expect(historicalLines).toBeLessThanOrEqual(180);
     const mapPath = "docs/src/03-workbench/living-map.md";
     expect(readme).toContain(`[活地图](${mapPath})`);
-    const map = readFileSync(join(kit, mapPath), "utf8");
+    const map = readFileSync(join(kit, "docs/src/03-control-plane/workbench-and-config.md"), "utf8");
     for (const command of ["forge apply --json", "forge apply check", "forge apply status"])
       expect(map).toContain(command);
 
@@ -37,7 +37,7 @@ test("INV-06/09 effective Skill and README expose the live-map commands", () => 
         s.ok([command === "init" ? bootstrap : s.forge, command!, ...args]);
     }
     const summary = readFileSync(join(kit, "docs/src/SUMMARY.md"), "utf8");
-    expect(summary).toContain("(03-workbench/living-map.md)");
+    expect(summary).toContain("(03-control-plane/workbench-and-config.md)");
     expect(summary).toContain("(00-start/quick-start.md)");
     for (const file of ["README.md", "README.zh-CN.md"]) {
       const page = readFileSync(join(kit, file), "utf8");

@@ -117,8 +117,9 @@ test(
           );
         }
       }
-      const design = readFileSync(join(kit, "docs/src/01-architecture/design-decisions.md"), "utf8");
-      expect(design).toMatch(isolatedDispatch);
+      const design = readFileSync(join(kit, "docs/src/01-foundations/git-and-codex.md"), "utf8");
+      // A prose paragraph can introduce the same contract before the independent-dispatch sentence.
+      expect(design).toMatch(new RegExp(isolatedDispatch.source.slice(1, -1)));
     }),
   30_000,
 );

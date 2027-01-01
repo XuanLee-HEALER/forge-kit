@@ -140,7 +140,9 @@ function checkInstall(s: Sandbox, model: string, effort: string) {
       expect(body).toContain(term);
   }
   expect(review).toContain(effectiveEffort);
-  expect(readFileSync(join(kit, "docs/src/02-engine/review-model.md"), "utf8")).toContain(effectiveEffort);
+  expect(readFileSync(join(kit, "docs/src/02-workflow/review-and-security.md"), "utf8")).toContain(
+    effectiveEffort,
+  );
   const healthy = doctor(s);
   expect(healthy).toMatchObject({ ok: true, issues: [] });
   if (process.env.FORGE_TEST_PREBUILT_CLI === "1")

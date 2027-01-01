@@ -150,8 +150,8 @@ test("C10 instance template and review documentation describe the same rule cont
   expect(template).toMatch(
     /engineering:[\s\S]*invariants:[\s\S]*preferences:[\s\S]*disabled: true[\s\S]*repos:[\s\S]*disabled: false/,
   );
-  const instance = readFileSync(join(kit, "docs/src/03-workbench/instance-and-sync.md"), "utf8");
-  const engineering = instance.split("## 工程规范与实例偏好")[1].split(/^## /m)[0];
+  const instance = readFileSync(join(kit, "docs/src/03-control-plane/workbench-and-config.md"), "utf8");
+  const engineering = instance.split("### 工程规范与实例偏好")[1].split(/^#{2,3} /m)[0];
   for (const rule of [
     /Engineering Invariants.*Implementation Preferences.*Baseline Conventions/,
     /先应用内置清单，再应用全局设置，最后分别叠加各仓设置/,
@@ -163,17 +163,19 @@ test("C10 instance template and review documentation describe the same rule cont
     /Tech Stack Check.*偏离审批继续按原流程/,
   ])
     expect(engineering).toMatch(rule);
-  const review = readFileSync(join(kit, "docs/src/02-engine/review-model.md"), "utf8");
-  const guidance = review.split("### 工程约束在评审中的适用")[1].split(/^### /m)[0];
+  const review = readFileSync(join(kit, "docs/src/02-workflow/review-and-security.md"), "utf8");
+  const guidance = review.split("## 固定范围和独立角色")[1].split(/^## /m)[0];
   for (const rule of [
-    /implementer.*实施前.*reviewer-quality.*评审时/,
-    /forge instance show engineering <repo> --json.*default/,
+    /implementer.*实施前.*质量评审者评审时/,
+    /forge instance show engineering <repo> --json[\s\S]*默认范围用 default/,
     /无命令环境[\s\S]*default-engineering-standards/,
-    /不变量必须满足.*risk-rubric.*信任边界.*损失/,
-    /Must-Fix.*阻断/,
-    /直接偏离.*无需 decide 或 amend/,
-    /非阻断建议或 Cheap-Fix.*不登记 blocked.*不计入熔断/,
-    /关闭偏好不作为审查规则/,
+    /不变量(?:必须|须)满足.*实际损失.*风险标尺/,
+    /Must-Fix/,
+    /偏离.*无需.*decide.*amend/,
+    /建议或 Cheap-Fix.*不登记 blocked.*不计(?:入)?熔断/,
+    /关闭的?偏好不作为(?:审查|评审)规则/,
   ])
     expect(guidance).toMatch(rule);
+  const qualityRole = readFileSync(join(kit, "core/.codex/agents/reviewer-quality.toml"), "utf8");
+  expect(qualityRole).toMatch(/不变量必须满足.*risk-rubric.*信任边界.*损失.*Must-Fix 须阻断/);
 });
