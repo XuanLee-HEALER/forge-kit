@@ -70,6 +70,6 @@ forge ledger freeze read-model
 | `test_spec` | 测试规格及测试锁 |
 | `addendum` | 只能追加已有增补及更新适用派生规格 |
 
-`amend --repo` 可以重复指定已挂载仓，将评审水位（证据最低有效事件序号）改变限定于目标仓；省略时作用于全任务。仓选择不改变任务级确认、规格冻结、测试锁和验证门禁。
+`amend --repo` 可以重复指定已挂载仓，将评审水位（证据最低有效事件序号）改变限定于目标仓；省略时作用于全任务。非法或未挂载仓使整次修订失败，不产生新事件或解锁。仓选择不改变任务级确认、规格冻结、测试锁和验证门禁。
 
 实现入口见 `src/ledger/spec/spec-confirmation.ts`、`spec-amendment.ts`、`locked-tests.ts`、`review-floors.ts`，以及 `core/.agents/skills/feature/SKILL.md`。

@@ -40,6 +40,8 @@ forge ledger phase pivot read-model --reason "先处理数据库身份隔离" --
 | 同时满足单仓局部小增量（约不超过 200 行手写生产代码或不超过 5 个手写生产文件）、局部或纯增量低风险、单份 scope 可表达正反验收 | targeted |
 | 其他 | full |
 
+强制 full 的条件优先，即使超过 200 行的变化只涉及五个以内文件，也不能选 targeted；三项轻量条件须同时成立。轻量模式用 scope.md 表达增量范围及验收，深度由操作者确认。
+
 子任务在独立短分支中完成冻结、评审、验证及关账，终点限定为 local、push 或 fat 并受实例授权约束；子任务不能嵌套。已有父挂载时，子分支须从可核实的父分支提交起步，并排除父分支、main、master 及仓默认分支名。
 
 父会话拥有集成权。已有仓先把关账子 HEAD 纳入父分支祖先链，再使用 absorb（吸收，登记子成果及适用证据）；父任务尚未挂载的仓可以接管子分支。若决定放弃剩余成果，则登记真实原因。
@@ -65,6 +67,6 @@ Relay 成功后才能关闭旧主会话，启动新会话执行 `$ready`。接�
 
 冻结、修订、决定、阶段签收或 HEAD 变化可能使旧接力变为 `[STALE]`。JSON 中保留 `relay.stale_reasons` 和历史内容；紧凑简报只给过期提示，优先显示当前阶段及核心状态。如果实时 HEAD 不可读，应先恢复 checkout 定位。
 
-会话压缩通过 Hook 恢复规则与记忆，普通启动的聚焦记忆预算为 4096 字节，`SessionStart(source=compact)` 的总输出预算为 4500 个 UTF-8 字节。独立 `PostCompact` 使用 16384 字节本地规则预算；空间不足时按实际任务重新读取完整记忆和本地约定。
+会话压缩通过 Hook 恢复规则与记忆，普通启动的聚焦记忆预算为 4096 字节，`SessionStart(source=compact)` 的总输出预算为 4500 个 UTF-8 字节。独立 `PostCompact` 使用 16384 字节本地规则预算，分别通过 hookSpecificOutput.additionalContext（压缩后的 SessionStart）和 systemMessage（PostCompact）输出；空间不足时按实际任务重新读取完整记忆和本地约定。
 
 实现入口见 `src/ledger/phase/`、`absorb/`、`memory/`、`relay/relay-projection.ts` 及 `src/hooks/post-compact.ts`。

@@ -20,9 +20,9 @@ forge ledger review-plan read-model --json
 | reviewer-simplify | 不必要状态、热路径 I/O、复杂度 |
 | reviewer-comments | 公开契约、帮助、注释及示例 |
 
-质量评审者在工作台根读取 `forge instance show engineering <repo> --json`，无命令环境可读取 `.agents/skills/feature/references/default-engineering-standards.md`。默认范围用 default，名为 default 的仓用 ./default，列表同名首项为全局；查询失败须报告并等待更正。
+implementer 实施前与质量评审者评审时均在工作台根读取 `forge instance show engineering <repo> --json`，无命令环境可读取 `.agents/skills/feature/references/default-engineering-standards.md`。默认范围用 default，名为 default 的仓用 ./default，列表同名首项为全局；查询失败须报告并等待更正。
 
-工程不变量须满足，与实际损失相符的违反项按风险标尺评定 Must-Fix。启用的实现偏好用于初版实现，可因上下文或语言惯例偏离，单纯偏好偏离最多建议或 Cheap-Fix，不登记 blocked、不计熔断。关闭的偏好不作为评审规则，冻结技术栈的 prefer/avoid 及既有裁决仍然适用。
+工程不变量须满足，与实际损失相符的违反项按风险标尺评定 Must-Fix。启用的实现偏好用于初版实现，可因上下文或语言惯例直接偏离，无需 decide 或 amend，单纯偏好偏离最多建议或 Cheap-Fix，不登记 blocked、不计熔断。关闭的偏好不作为评审规则，冻结技术栈的 prefer/avoid 及既有裁决仍然适用。
 
 固定输入含规格、仓分支、起止 SHA 和实际证据，首次或重新派发使用 `fork_turns="none"`。一个通过区间可沿提交图拼接相邻或重叠区间，但按角色分别验证覆盖。
 
@@ -32,7 +32,7 @@ forge ledger review-record read-model --repo . --branch "$BRANCH" \
   --report "$REPORT" --summary "$SUMMARY" --session-id "$SESSION_ID"
 ```
 
-以上变量取实际登记范围和只读评审报告，状态依据原稿填写。回执绑定报告摘要、角色、会话、冻结与候选；`head` 必须是登记时的分支 HEAD。旧 blocked 需要同角色复核修复并在通过摘要引用原事件序号（例如 `#12`），incomplete 需要覆盖缺证原区间并补齐证据。
+以上变量取实际登记范围和只读评审报告，状态依据原稿填写。回执绑定报告摘要、角色、会话、冻结与候选，覆盖默认模型或 effort 时按实际生效值登记；`head` 必须是登记时的分支 HEAD。旧 blocked 需要同角色复核修复并在通过摘要引用原事件序号（例如 `#12`），incomplete 需要覆盖缺证原区间并补齐证据。
 
 ## 收敛与熔断
 
@@ -47,7 +47,7 @@ forge ledger review-record read-model --repo . --branch "$BRANCH" \
 
 最新 blocked 带 ID 时仅比较紧邻上一有效 blocked，两轮交集非空才触发停滞。最新轮无 ID 时沿用旧连续三轮计数，前轮带 ID 也计入；提交变化、test_spec/tech_spec 修订及锁测重冻不重置普通收敛计数。
 
-此外当前回执风险为 L3 时，独立检查同仓同分支当前有效冻结窗口跨角色连续 blocked 数，达到两轮即触发；兼有两种熔断时同时保留诊断。熔断后暂停自动修补，由操作者审视范围或方案，明确批准本轮继续后才能如实登记恢复。
+此外当前回执风险为 L3 时，独立检查同仓同分支当前有效冻结窗口跨角色连续 blocked 数，达到两轮即触发，共享窗口内有效 pass 截断该计数；兼有两种熔断时同时保留诊断。熔断后暂停自动修补，由操作者审视范围或方案，明确批准本轮继续后才能如实登记恢复。
 
 ```sh
 forge ledger review-resume read-model --repo . --branch "$BRANCH" --role quality \
@@ -64,11 +64,11 @@ forge ledger review-resume read-model --repo . --branch "$BRANCH" --role quality
 
 ## 外部 PR 评审
 
-真实案例通过 PR 进入主干，若此时收到外部评审意见，使用 `$pr-triage` 独立分诊。首轮固定 PR、仓、目标分支及远端 HEAD，完整读取评论及未解决线程，遵守五条规则：
+真实案例通过 PR 进入主干，若此时收到外部评审意见，使用 `$pr-triage` 独立分诊。首轮固定 PR、仓、目标分支及远端 HEAD，完整读取评论及未解决线程，严重度标签和渲染措辞只作评论文本，独立应用技能及其 references/triage-playbook.md 的五条规则。
 
-- 以当前代码和真实入口判断，理论可达默认 Won't-Fix，当前代码已修复或误读为 Invalid。
+- 以当前代码和真实入口判断，理论可达默认 Won't-Fix，当前代码已修复或误读为 Invalid，真实 L1 缺陷及硬红线经核实为 Must-Fix。
 - Must-Fix 或 Cheap-Fix 依次通过四关：真实入口及频次、承诺内实际最坏损失与自愈、方案根治且不转移故障、架构归属与成本副作用。
-- 按承诺判断软熔断与硬损失，近似计数或尽力而为的偏差不能凭“预算”字样升级，实际硬损失独立说明。
+- 按承诺判断软熔断与硬损失，近似计数或缓存出错即放行的尽力而为偏差不能凭“预算”字样升级，实际硬计费、权益或配额损失独立说明，发现硬损失或跨系统问题时停止叠加局部补丁并交操作者重议。
 - 仅缩小窗口、转嫁损失或在局部修补跨存储系统边界的方案应说明统一治理归属，真实损失继续按承诺处理。
 - 正常自愈且说明过严优先 Doc-Only。Cheap-Fix 要有实际收益、成本低、根治局部问题且无副作用。
 

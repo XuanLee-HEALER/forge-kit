@@ -35,10 +35,10 @@ Runbook 是保存精确动作与人工批准的发版单，登记动作前先确
 快轨是在实例启用时可随冻结预批准范围和终点的机制。它保存冻结轮、规格摘要、允许路径、基线、策略上限和时效，实际交付仍检查候选与精确动作。
 
 ```sh
-forge ledger fast-track prepare read-model --to local --paths 'src/ui/**'
+forge ledger fast-track prepare read-model --to pr --paths 'src/ui/**'
 ```
 
-以上仅示意适用实例中准备快轨，若终点和路径不获实例支持，以预检拒绝为准。操作者独立单行发送 `快轨批准 <ft-id>` 后，获批主会话使用 `forge ship evaluate --envelope <ft-id>` 查看计划，`forge ship run --envelope <ft-id>` 执行符合授权的动作。
+以上为另获 PR 终点及相应快轨授权时的准备形式，需实例配置支持。操作者独立单行发送 `快轨批准 <ft-id>` 后，获批主会话使用 `forge ship evaluate --envelope <ft-id>` 查看计划，`forge ship run --envelope <ft-id>` 执行符合授权的动作。
 
 执行器记录各动作的 claimed 和 confirmed，重试前优先核对已有结果，候选或目标漂移则停止并保留已确认回执。部署观察仍 pending 时，在授权范围内查询状态；使用有结束条件的等待，例如 `gh run watch --exit-status` 或 `kubectl rollout status --timeout=<时限>`，禁止高频 sleep 或 write_stdin 短轮询。
 
