@@ -399,7 +399,27 @@ const bookConsumers = [
   "tests/workbench/public-docs-contract.test.ts",
   "tests/workbench/standalone-book.test.ts",
 ];
-const docChange = "docs/src/00-start/rex.md";
+const docChange = "docs/src/03-control-plane/rex.md";
+const bookPages = [
+  "README.md",
+  "00-start/installation.md",
+  "00-start/quick-start.md",
+  "01-foundations/workflow-philosophy.md",
+  "01-foundations/git-and-codex.md",
+  "01-foundations/agent-first-design.md",
+  "02-workflow/ledger-and-evidence.md",
+  "02-workflow/spec-and-freeze.md",
+  "02-workflow/phases-subtasks-memory.md",
+  "02-workflow/review-and-security.md",
+  "02-workflow/causal-verification.md",
+  "02-workflow/delivery-and-guard.md",
+  "03-control-plane/workbench-and-config.md",
+  "03-control-plane/observatory.md",
+  "03-control-plane/rex.md",
+  "04-vision/roadmap-and-closing.md",
+  "99-appendix/cli-and-troubleshooting.md",
+  "99-appendix/architecture-and-maintenance.md",
+];
 const changelogChange = "CHANGELOG.md";
 const unrelatedUpgrade = "tests/upgrade/ledger-parent.test.ts";
 
@@ -428,10 +448,30 @@ test("S04 root changelog selects its exact consuming files", () => {
 test("S04 book source changes select their exact consuming files", () => {
   withSelector((fixture) => {
     documentationFixture(fixture);
-    for (const path of [docChange, "docs/src/SUMMARY.md", "docs/src/README.md"]) {
-      expectSelected(fixture.runAffected(...changed(path)), bookConsumers);
+    for (const page of ["SUMMARY.md", ...bookPages]) {
+      expectSelected(fixture.runAffected(...changed("docs/src/" + page)), bookConsumers);
     }
     expectZero(fixture.runAffected(...changed("docs/src-other/guide.md")));
+  });
+});
+
+test("S04 committed deletion and cross-directory rename of legacy book pages retain precise selection", () => {
+  withSelector((fixture) => {
+    documentationFixture(fixture);
+    const deletedPage = "docs/src/03-workbench/living-map.md";
+    const movedPage = "docs/src/02-engine/guard-and-hooks.md";
+    const target = "docs/src/02-workflow/delivery-and-guard.md";
+    fixture.privateFile(deletedPage, "# Legacy map");
+    fixture.privateFile(movedPage, "# Legacy guard");
+    const base = fixture.commit();
+    rmSync(join(fixture.work, deletedPage));
+    const deletion = fixture.commit();
+    expectSelected(fixture.runAffected("--base", base, "--head", deletion), bookConsumers);
+
+    mkdirSync(dirname(join(fixture.work, target)), { recursive: true });
+    renameSync(join(fixture.work, movedPage), join(fixture.work, target));
+    const renamed = fixture.commit();
+    expectSelected(fixture.runAffected("--base", deletion, "--head", renamed), bookConsumers);
   });
 });
 
