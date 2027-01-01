@@ -30,8 +30,8 @@ test("T07-1 release, bilingual landing pages and discoverable Rex guide", () => 
     expect(body).toContain("https://www.superlogical.com/rex");
     expect(body).not.toMatch(/!\[[^\]]*(?:screenshot|截图)[^\]]*\]/i);
   }
-  expect(read("docs/src/SUMMARY.md")).toContain("(00-start/rex.md)");
-  const guide = read("docs/src/00-start/rex.md");
+  expect(read("docs/src/SUMMARY.md")).toContain("(03-control-plane/rex.md)");
+  const guide = read("docs/src/03-control-plane/rex.md");
   for (const term of [
     "forge rex install",
     "forge rex status",

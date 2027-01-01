@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { kit } from "../helpers/sandbox";
 
 test("R4 / T02-5: health guidance distinguishes optional native attempts from confirmed Guard routing", () => {
-  const guide = readFileSync(join(kit, "docs/src/00-start/rex.md"), "utf8");
+  const guide = readFileSync(join(kit, "docs/src/03-control-plane/rex.md"), "utf8");
   const skills = ["grill", "feature", "bugfix", "subtask", "ship", "review"].map((skill) =>
     readFileSync(join(kit, `core/.agents/skills/${skill}/SKILL.md`), "utf8"),
   );
