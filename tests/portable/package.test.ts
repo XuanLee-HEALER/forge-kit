@@ -134,7 +134,7 @@ test("A02/P01 archive contains exactly the supported distribution and frozen lic
   for (const chapter of [
     "00-start/installation.html",
     "00-start/quick-start.html",
-    "03-workbench/living-map.html",
+    "03-control-plane/workbench-and-config.html",
   ]) {
     expect(navigation.includes(chapter), chapter).toBe(true);
     expect(lstatSync(join(contents, "dist/docs", chapter)).size).toBeGreaterThan(0);
