@@ -28,7 +28,7 @@ forge ledger phase checkpoint read-model --id p1 --summary "异步层验收摘�
 forge ledger phase pivot read-model --reason "先处理数据库身份隔离" --to p2 --title "身份隔离"
 ```
 
-转向默认保持有效签收链，显式 `--invalidate-checkpoints` 会使对应目标链回退到任务基线；通过 `--supersede-decision` 可指定失效决定。若承诺发生变化，仍需人工确认、修订和重冻；最终关账需要独立的 `forge verify --task read-model --mode all`（不带 `--stage`），阶段通过无法代替这一门槛。
+转向默认保持有效签收链，显式 `--invalidate-checkpoints` 会使对应目标链回退到任务基线；通过 `--supersede-decision` 可指定失效决定。`amend` 和重冻后仍保留合法签收前缀，后续提交必须继续补齐评审覆盖。若承诺发生变化，仍需人工确认、修订和重冻；最终关账需要独立的 `forge verify --task read-model --mode all`（不带 `--stage`），阶段通过无法代替这一门槛。
 
 ## 沿原账继续还是开子任务
 
