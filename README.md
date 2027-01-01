@@ -23,7 +23,7 @@ Turn a conversation into a traceable engineering delivery. forge-kit is a local 
 - **Guard physical fuse** — Check protected Git, ledger and frozen-file operations at the Codex tool boundary.
 - **Multi-repository workbenches and parent/child Absorb** — Integrate child tasks and their eligible evidence into a parent task.
 - **Observatory** — Follow local task progress and evidence gaps in a read-only, real-time browser view.
-- **Native Rex experience** — Use macOS dialogs for questions, notifications and pending-approval panels, navigate tasks, and identify Codex sessions by automatically assigned names. Terminal workflows remain available without Rex. See the [Rex guide](docs/src/00-start/rex.md). Further native integration with Codex and Rex is planned.
+- **Native Rex experience** — Use macOS dialogs for questions, notifications and pending-approval panels, navigate tasks, and identify Codex sessions by automatically assigned names. Terminal workflows remain available without Rex. See the [Rex guide](docs/src/03-control-plane/rex.md). Further native integration with Codex and Rex is planned.
 
 ```mermaid
 flowchart TD

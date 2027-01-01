@@ -17,7 +17,7 @@ function displayRecord(record: BreakGlassRecord & { expired: boolean }): string 
 }
 
 const jsonContractHelp =
-  "See “应急 JSON 输出” in the offline book shipped with the full release (dist/docs/02-engine/guard-and-hooks.html).";
+  "See “应急 JSON 输出” in the offline book shipped with the full release (dist/docs/02-workflow/delivery-and-guard.html).";
 
 /** Register the four emergency commands without opening the ledger or reading stdin during help. */
 export function registerBreakGlassCommands(guard: Command): void {
