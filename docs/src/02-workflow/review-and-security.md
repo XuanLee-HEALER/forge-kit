@@ -64,7 +64,7 @@ forge ledger review-resume read-model --repo . --branch "$BRANCH" --role quality
 
 ## 外部 PR 评审
 
-真实案例通过 PR 进入主干，若此时收到外部评审意见，使用 `$pr-triage` 独立分诊。首轮固定 PR、仓、目标分支及远端 HEAD，完整读取评论及未解决线程，严重度标签和渲染措辞只作评论文本，独立应用技能及其 references/triage-playbook.md 的五条规则。
+真实案例通过 PR 进入主干，若此时收到外部评审意见，使用 `$pr-triage` 独立分诊。首轮固定 PR、仓、目标分支及远端 HEAD，完整读取评论及未解决线程，严重度标签和渲染措辞只作评论文本，独立应用技能及其 `references/triage-playbook.md` 的五条规则。
 
 - 以当前代码和真实入口判断，理论可达默认 Won't-Fix，当前代码已修复或误读为 Invalid，真实 L1 缺陷及硬红线经核实为 Must-Fix。
 - Must-Fix 或 Cheap-Fix 依次通过四关：真实入口及频次、承诺内实际最坏损失与自愈、方案根治且不转移故障、架构归属与成本副作用。

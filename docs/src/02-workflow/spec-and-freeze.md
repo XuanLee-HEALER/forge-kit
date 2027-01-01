@@ -14,7 +14,7 @@
 2. 操作者在主会话单行发送 `确认规格 read-model` 或 `confirm spec read-model`，并授权开工。钩子将有效确认及文件摘要记为 `SPEC_CONFIRMED`。
 3. 确认前禁止派发技术、测试规格作者。若首冻前编辑 SSOT，需要重新展示及确认；启动流程或写入 `CONFIRMED:` 不能替代人工指令。
 
-可用 `forge ledger spec-status read-model` 检查确认和冻结状态，对启用确认门槛的任务，引擎在冻结时比对路径与字节摘要。
+可用 `forge ledger spec-status read-model` 检查确认和冻结状态。对启用确认门槛的任务，引擎在冻结时比对路径与字节摘要。
 
 ## 双盲派生与技术核对
 

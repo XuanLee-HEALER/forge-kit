@@ -28,7 +28,7 @@ PR 合并后用 `forge ledger pr-sync <task-id> --repo <repo> --branch <branch>`
 
 ## Runbook 与快轨
 
-Runbook 是保存精确动作与人工批准的发版单，登记动作前先确定 repo、资源、候选、内容摘要及有效期。用 `forge ledger runbook create --help` 查询动作参数；分波交付可重复指定 --repo，选取同一 OPEN 任务的多个仓，省略 repo 时共享操作检查全部挂载仓。
+Runbook 是保存精确动作与人工批准的发版单，登记动作前先确定 repo、资源、候选、内容摘要及有效期。用 `forge ledger runbook create --help` 查询动作参数；分波交付可重复指定 `--repo`，选取同一 OPEN 任务的多个仓，省略 repo 时共享操作检查全部挂载仓。
 
 操作者在主会话单独发送 `批准 <rb-id>`，Hook 核对绑定和摘要后，将单据置为 APPROVED 并关联批准会话和时效（普通提示批准默认 30 分钟）。动作执行前重新核验数据，出现漂移则停止；普通发版单完成适用动作后可 `forge ledger runbook complete <rb-id>`，各任务仍需补齐终点证明。
 
@@ -56,7 +56,7 @@ Guard 是受管工具调用执行前的本地保护组件。Hooks 是 Codex 生�
 
 Shell AST（抽象语法树）保留管道、条件分支、引号、重定向和嵌套命令的语法关系。Guard 与账本采证共同使用 Shell 解析支撑各自的职责；例如 `cd service && git status` 右侧使用切换完成后的目录，管道及重定向也按结构逐项处理。
 
-Guard 检查受保护分支、子任务边界、账本写入、冻结文件和测试锁。生产库、Secret、 Kubernetes 原始 API（--raw）和端口转发（port-forward）等受独立策略约束；默认 Kubernetes 规则仍允许普通状态读取及权限探测（如 `kubectl auth can-i get secret/app -n prod`）。
+Guard 检查受保护分支、子任务边界、账本写入、冻结文件和测试锁。生产库、Secret、 Kubernetes 原始 API（`--raw`）和端口转发（`port-forward`）等受独立策略约束；默认 Kubernetes 规则仍允许普通状态读取及权限探测（如 `kubectl auth can-i get secret/app -n prod`）。
 
 命令解析失败、写入目标不确定、检查异常或耗尽预算时，根据适用保护拒绝操作。PostToolUse 无法确定可信结果或任务归属时缺少对应回执，应从正式入口核对，异常诊断位于 `.workbench/ledger/hook-errors.log`。
 
