@@ -93,7 +93,7 @@ stderr 接入管道时，只在当前受控块与进程祖先链唯一对应当�
 
 普通问答的路由单独核实，可在发现过期的块选择器时丢弃，并仅在目标唯一时携带重新证实的会话及块。审批还需面板绑定、准确内容和 Hook 见证。托管运行可设置 `FORGE_REX_ASK=off`、`0` 或 `false` 停用原生问答，合法请求立即返回 `no_client`、`detail: "disabled"` 并退出 1，其他 Rex 能力继续使用。
 
-共享 daemon 可能忽略窗格环境变量。单窗格停用 Rex 问答时启动独立 Codex 进程。
+共享 daemon 可能忽略窗格的环境变量。单窗格停用 Rex 问答时启动独立 Codex 进程。
 
 ```sh
 FORGE_REX_ASK=off codex --no-daemon

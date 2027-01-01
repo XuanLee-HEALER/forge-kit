@@ -34,9 +34,7 @@ bash install.sh --version v0.13.34 --prefix "$HOME/.local/share/forge-kit" --bin
 
 ## 可选的 Codex 全局技能
 
-便携安装后，安装器询问交互终端用户是否安装全局冷启动技能（Skill，即 Codex 可调用的步骤与约定）。回答 `y` 或 `yes` 安装，其他回答或回车跳过；CI 或无可用终端时默认跳过。
-
-非交互安装可任选下列一个选项，两者互斥。
+便携安装后，安装器询问交互终端用户是否安装全局冷启动技能（Skill，即 Codex 可调用的步骤与约定）。回答 `y` 或 `yes` 安装，其他回答或回车跳过；CI 或无可用终端时默认跳过。非交互安装可任选下列一个选项，两者互斥。
 
 ```sh
 bash install.sh --install-codex-skill
