@@ -14,7 +14,7 @@ Observatory 的读模型改造经历了异步计算、水位判定、数据库�
 forge ledger open read-model --title "改造 Observatory 读模型" \
   --endpoint local --depth full --repo . --branch feat/read-model
 forge ledger show read-model --json
-forge ledger verify read-model
+forge ledger verify --task read-model
 ```
 
 多仓任务以仓库名、分支和任务号区分挂载；每个挂载保存基线 `base_sha` 和账本已知的进度 `head_sha`。同一仓分支不能同时被多个 OPEN 或 HANDED_OFF 任务占用。
