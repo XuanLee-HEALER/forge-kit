@@ -65,6 +65,8 @@ forge ledger review-plan "$TASK" --json
 
 完整模式修改承诺后，按[规格与冻结](../02-workflow/spec-and-freeze.md)重新确认并冻结。多仓任务用 `forge ledger amend "$TASK" --scope requirement --repo "$REPO" --reason "本次获准的原因"` 限定范围，允许重复 `--repo`，非法或未挂载的仓使整次修订失败，省略则影响全任务评审。迁移规格目录时在修订中声明 `--spec-dir <dir>`，并核对人工确认的目标和重冻目录。
 
+基线豁免先用 `forge ledger waiver list --task "$TASK"` 查询，发起审批前确认改动已提交、工作树干净。待审时由主会话操作者单独发送 `批准 <bw-id>`，按回执核对仓、阶段和适用策略摘要。
+
 评审回执出现 `circuit_breaker.triggered: true` 时立即停止自动续修。仅在操作者明确授权后登记 `review-resume`，具体用法见 `forge ledger review-resume --help` 和[固定版本评审](../02-workflow/review-and-security.md)。
 
 ## Guard 拒绝或报告 fail-closed
@@ -171,6 +173,8 @@ forge ledger prune --heavy-runs --task "$TASK"
 
 heavy-runs 只选择 `CLOSED`、`CANCELLED`、`ABANDONED` 任务。重复 `--task` 可批量选择，任一 ID 无效或不在终态时整批拒绝；省略任务选择则预览所有终态任务。保留日志、报告、回执和轻量校验数据，完整检出或重型构建应放在 runs 之外的受管临时目录。
 
-默认 manual 触发器需要手工发起，清理保护登记报告及 `protect_globs` 指定的路径。显式选择目录可能清理其中未受保护的报告；预览和实际删除必须分别复核。`--active-caches` 则仅处理获配置授权的 OPEN 任务缓存，具体范围、触发器和门槛见[工作台配置](../03-control-plane/workbench-and-config.md)。
+默认 manual 触发器需要手工发起，内置规则选择克隆、node_modules 及至少 256 MiB 的普通临时数据目录。登记报告、`protect_globs` 指定的路径和顶层 memory.md 受保护；内置规则选中的克隆或依赖目录含保护项时整树保留。用 `extra_globs` 显式选择目录可能清理其中未受保护的报告，预览和实际删除必须分别复核。
+
+`--active-caches` 仅处理获配置授权的 OPEN 任务，要求 `allow_active_task_cleanup: true` 且 manual 触发器生效。按 `keep_recent` 保护近期缓存组，具体范围、触发器和门槛见[工作台配置](../03-control-plane/workbench-and-config.md)。
 
 检查清理结果的 `candidates`、`retained`、`deleted`、`failed`，其中字节统计为逻辑文件长度。退出非零时，部分其他候选可能已经删除；重新预览余项后再决定是否继续。
