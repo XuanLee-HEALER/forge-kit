@@ -54,7 +54,7 @@ Guard 在受管工具调用前保护本地资源。Hooks 接入 Codex 生命周�
 | PostCompact | 压缩后恢复规则及记忆 |
 | UserPromptSubmit | 校验主会话整句人工批准 |
 
-Shell AST（抽象语法树）保留管道、条件分支、引号、重定向和嵌套命令关系，Guard 与账本采证共用解析结果。例如 `cd service && git status` 右侧使用切换后的目录，管道、重定向按结构逐项处理。
+Shell AST（抽象语法树）保留管道、条件分支、引号、重定向和嵌套命令关系，Guard 与账本采证共用解析器，各自解析命令。例如 `cd service && git status` 右侧使用切换后的目录，Guard 依据结构检查管道两端及重定向。账本采证只接受可明确归属的命令结构，二元命令链只接纳 `&&`，遇到管道不产生证据。
 
 Guard 检查受保护分支、子任务边界、账本写入、冻结文件和测试锁。生产库、Secret、 Kubernetes 原始 API（`--raw`）和端口转发（`port-forward`）等受独立策略约束；默认 Kubernetes 规则仍允许普通状态读取及权限探测（如 `kubectl auth can-i get secret/app -n prod`）。
 

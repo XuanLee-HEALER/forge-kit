@@ -79,7 +79,7 @@ just build
 | `docs/book/` | `just docs-build` 产生的独立书 |
 | `.workbench/bin/forge` | 执行工作台所安装的 CLI |
 
-完整构建和打包入口为 `scripts/build.ts`、`build-ui.ts`、`build-docs.ts` 为入口。仅需 CLI 时可用 `just build-cli <output>`，输出应为空目录或已有 CLI 专用目录。受管二进制包只包含 `cli.js`，UI 和文档由套件发行目录提供。
+完整构建由 `scripts/build.ts` 调用 `build-ui.ts` 和 `build-docs.ts`。便携打包由 `scripts/package-portable.ts` 处理现有完整构建产物。仅需 CLI 时可用 `just build-cli <output>`，输出应为空目录或已有 CLI 专用目录。受管二进制包只包含 `cli.js`，UI 和文档由套件发行目录提供。
 
 用 `./bin/forge --version` 与 `bun dist/cli.js --version` 对照源码和构建版本。涉及工程规则时分别查 `instance show engineering default --json`，核对退出状态和有效配置。版本由 `package.json` 与 `kit.toml` 同步维护，`scripts/check-version.ts` 核对一致性。
 

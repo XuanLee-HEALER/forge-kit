@@ -22,11 +22,11 @@ Codex 会话容量有限，长任务可能经历压缩或接力。工作台保�
 | `analyst` | 只读分析因果与方案取舍。 |
 | `implementer` | 在指定范围内实现及自测。 |
 | `executor` | 执行确定性的多步操作与完整验证，返回回执。 |
-| `reviewer` | 独立核对规格、用例或候选版本。 |
+| `reviewer` | 独立核对规格与用例。 |
 | `review-controller` | 分片组织评审并综合结果。 |
 | `reviewer-*` | 按业务、质量等专项职责进行评审。 |
 
-Codex 的 `spawn_agent` 创建独立会话，`fork_turns="none"` 阻止新 Agent 继承父会话历史。Agent 仍共享文件系统，文件访问与修改范围由任务书及实际权限约束。
+Codex 的 `spawn_agent` 创建独立会话，`fork_turns="none"` 阻止新 Agent 继承父会话历史。Agent 仍共享文件系统，文件访问与修改范围由任务书及实际权限约束。提交评审按 `forge ledger review-plan` 派发专项评审角色或 `review-controller`，详见[固定版本评审](../02-workflow/review-and-security.md)。
 
 首次或重新派发 `scanner`、`analyst`、`implementer`、`executor`、`reviewer`、`review-controller`、`reviewer-*` 时，`spawn_agent` 一律显式设置 `fork_turns="none"`。用 `followup_task` 或 `send_message` 续接同一代理的既有任务。
 
