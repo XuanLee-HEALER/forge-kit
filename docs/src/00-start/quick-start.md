@@ -1,42 +1,38 @@
 # 三分钟上手
 
-先[安装 forge-kit](installation.md)。如果已选择安装全局 Codex 技能，可在普通仓或未初始化的工作台
-打开新 Codex 会话并调用 `$forge-kit`，让 Codex 根据真实检出、项目配置和你的确认辅助初始化与交接。
+目标是用一个已有 Git 主检出初始化工作台，打开本机只读观测台并确认登记成功。先[安装 ForgeKit](installation.md)；建议使用独立示例仓体验，因为初始化会在目录中写入 Codex 规则与配置。
 
-下例使用已安装的便携 CLI，将 `/path/to/workspace` 换成已有 Git 主检出根目录。
-初始化会安装 Codex 配置和工作约定，建议先用独立示例仓体验。
+## 初始化并登记项目
 
-```sh
-workspace=/path/to/workspace
-forge init "$workspace"
-forge add-repo "$workspace" --workbench "$workspace"
-forge ui serve --cwd "$workspace"
-```
+1. 将下例目录改为已有 Git 主检出根目录。首次初始化时，如果存在未受管的 `AGENTS.md` 或 Codex 配置，安装器会报冲突，应先核对并备份。
 
-从源码根体验时，在已完成构建后可用原来的源码入口：
+   ```sh
+   workspace=/path/to/workspace
+   forge init "$workspace"
+   forge add-repo "$workspace" --workbench "$workspace"
+   ```
 
-```sh
-workspace=/path/to/workspace
-bun run forge init "$workspace"
-bun run forge add-repo "$workspace" --workbench "$workspace"
-bun run forge ui serve --cwd "$workspace"
-```
+2. 检查命令输出。`init` 成功后提供安装结果与 `hooks_trust` 诊断，`add-repo` 返回仓名、仓库卡路径及是否新增登记。根仓登记时，返回形状如下（路径为示例）。
 
-打开 [本机 Observatory](http://127.0.0.1:4318/)。根路径展示所有登记工作台及活动任务；点击实例进入工作台健康、待办与任务树，点击任务进入五节点工作流。新实例可以没有任务。归档、配置详情和具体证据在展开时读取。顶栏可切换亮暗主题，使用 Cmd+K 快速跳转。
-完整发行包在 `dist/docs/` 提供设计与架构档案，启动服务后点击顶栏「文档」或打开
-[本机文档](http://127.0.0.1:4318/docs/)，即可离线浏览。运行时只需发行包中的编译产物。
-服务在前台运行，按 Ctrl+C 停止。服务只绑定 loopback，接口没有逐用户鉴权，请勿转发端口。
+   ```json
+   {
+     "repoName": ".",
+     "cardPath": "/path/to/workspace/.workbench/root-repo.md",
+     "registered": true
+   }
+   ```
 
-在另一个终端进入工作台，查看已安装的命令与实例配置。
+3. 从工作台根查看当前配置和健康状态。
 
-```sh
-cd /path/to/workspace
-export PATH="$PWD/.workbench/bin:$PATH"
-forge --help
-forge instance list --json
-```
+   ```sh
+   cd "$workspace"
+   export PATH="$PWD/.workbench/bin:$PATH"
+   forge --help
+   forge instance list --json
+   forge doctor --json
+   ```
 
-多仓项目可以在共同父目录初始化，并分别登记直属子仓。
+多仓项目可以在共同父目录初始化后，分别登记直属子仓。登记应使用主检出目录（`.git` 为目录），已有的链接工作树在任务过程中另行关联。
 
 ```sh
 workspace=/path/to/projects
@@ -45,46 +41,47 @@ forge add-repo "$workspace/repo-a" --workbench "$workspace"
 forge add-repo "$workspace/repo-b" --workbench "$workspace"
 ```
 
-`init` 默认尝试登记工作台。省略 `ui serve` 的 `--cwd` 可查看注册表中的多个实例。
-开始正式验证前，在 `.workbench/workbench.yaml` 中声明共享或仓级验证阶段。
-在工作台运行 `forge apply --json`，根据实际目录、项目清单、脚本、CI 和仓库约定校对命令与工作目录。
-和 Codex 一起核对根仓或子仓卡、`.workbench/workbench.yaml` 的准备与验证阶段、`review`、`tech_stack`
-及最小 `AGENTS.local.md`。用 `forge doctor --json` 检查结果。`forge init <dir>` 成功后的 JSON 与 `forge doctor --json` 均通过 `hooks_trust` 独立提供 Codex hooks 信任诊断。
+## 启动本机 Observatory
 
-例如，以下为诊断中的 `hooks_trust` 片段：
+1. 保持刚才终端中的 `workspace` 指向目标工作台，运行前台服务。
 
-```json
-{
-  "checked": true,
-  "trustedCount": 1,
-  "totalCount": 2,
-  "hooksPath": "/path/to/workspace/.codex/hooks.json",
-  "hint": "If you just initialized this workbench in an existing Codex session, that session cannot discover the new .codex/hooks.json. Exit and run codex resume -C <dir> <session_id>, or open a new Codex session in the workbench directory. Then review and trust the hooks via /hooks (or Codex Desktop Settings → Hooks) to activate guard & ledger hooks."
-}
-```
+   ```sh
+   forge ui serve --cwd "$workspace"
+   ```
 
-- `checked: false` 表示信任状态未知（如配置缺失、不可读或解析失败），两个计数均为 `0`。
-- `checked: true` 时，`trustedCount` 与 `totalCount` 分别为信任记录数与待检查的 handler 总数。
-  前者小于后者表示仍有未信任的 handler，可选字段 `hint` 提供处理指引。两项均为 `0` 表示没有待检查的 handler。
-  计数未逐项核对当前 handler 或其内容，即使相等也不能据此确认每个 handler 的有效信任。
-- `hooksPath` 是本次检查的 hooks 配置路径。信任诊断独立于 `ok` 和进程退出状态，两者成功时仍可能存在未知或未信任的 hooks。
+2. 浏览器打开 [http://127.0.0.1:4318/](http://127.0.0.1:4318/)，确认列表中出现实例。点击实例，可查看配置健康、待办与任务树；新实例可能尚无任务。点击任务可进入五节点工作流。
 
-如果刚在已有 Codex 会话中初始化工作台，当前会话无法发现新建的 `.codex/hooks.json`。
-先退出，执行 `codex resume -C <dir> <session_id>` 恢复会话，或在实际工作台目录新开 Codex 会话，再审查和信任 hooks。
-交接前始终进入本工作台的 Codex 会话，通过 `/hooks` 或 Codex Desktop Settings → Hooks 实际核实当前 hooks 的信任状态，并审批合适的未信任 hooks，
-重新运行 `forge doctor --json` 检查信任状态并解决其他问题，确认后再交接。可选运行 `forge rex install` 和 `forge ui start`，然后进入实例目录重启或新开 Codex 会话，
-即可加载该实例受管的 `AGENTS.md` 与完整工作流技能。
+3. 点击顶栏「文档」或打开 [http://127.0.0.1:4318/docs/](http://127.0.0.1:4318/docs/)，确认离线书可读取。服务仅绑定回环地址且无逐用户鉴权，请勿转发端口。在前台终端按 Ctrl+C 即可停止。
+
+初始化默认尝试登记工作台，省略 `--cwd` 可以查看注册表中的多个实例。若工作台未登记，可显式执行 `forge ui register "$workspace"`，再运行服务。
+
+## 确认 Codex 可执行工作流
+
+将工作台用于正式开发前，需要核对项目约定、验证命令和 hooks。Hooks 是 Codex 在指定生命周期触发的本机程序，用于启用 Guard 操作判定及账本见证。
+
+1. 在工作台运行 `forge apply --json`，根据目录、项目清单、脚本和 CI 核对仓库卡。与 Codex 一起确定实际命令和工作目录，在 `.workbench/workbench.yaml` 中配置验证阶段、评审角色、技术栈，完善 `AGENTS.local.md` 的私有规则。详见[工作台配置](../03-control-plane/workbench-and-config.md)。
+2. 如果初始化发生在已有 Codex 会话内，退出后运行 `codex resume -C <dir> <session_id>` 恢复会话，或在工作台目录打开新会话。通过 `/hooks` 或 Codex Desktop Settings → Hooks 实际检查各 handler 并审查、信任适用 hooks。
+3. 重新运行 `forge doctor --json`，处理其报告的问题，并独立检查 `hooks_trust` 诊断。以下为信任不足时的字段示例。
+
+   ```json
+   {
+     "checked": true,
+     "trustedCount": 1,
+     "totalCount": 2,
+     "hooksPath": "/path/to/workspace/.codex/hooks.json"
+   }
+   ```
+
+   `checked: false` 表示信任状态未知（例如配置缺失、不可读或解析失败），两个计数均为零。`checked: true` 时前者是信任记录数，后者是待查 handler 数；前者小于后者表示需要核实未信任项，两者均为零表示没有待检查 handler。计数相等也不能确认当前每个 handler 都有效受信，诊断独立于 `ok` 和退出状态。
+
+如果选装了全局技能，也可以在新 Codex 会话中通过 `$forge-kit` 获得初始化或交接帮助。可选安装 Rex 协作入口（`forge rex install`），详见[Rex 原生终端协作](../03-control-plane/rex.md)。
 
 ## 开始第一项正式任务
 
-在工作台内通过 `forge ledger status` 查已有任务，避免同一变更重复登记。首次任务由 `$grill` 对齐可观察承诺、验收与授权终点，再由 `$feature` 在账本登记并组织实施。完整模式先写 SSOT，待操作者在主会话单独发送 `确认规格 <task-id>`，核对 `SPEC_CONFIRMED` 入账后，才独立派生技术与测试规格。两份派生规格独立评审通过且符合承诺、风险边界后自动冻结。
+1. 在工作台执行 `forge ledger status` 查已有任务，避免重复登记。用 `$grill` 与 Codex 澄清可观察承诺和验收边界，再由 `$feature` 登记并编排工作。
+2. 完整模式下，SSOT 完成后需操作者在主会话单独发送 `确认规格 <task-id>`，核对 `SPEC_CONFIRMED` 已入账，再独立派生技术与测试规格。独立评审通过并符合承诺和风险边界后冻结。
+3. 实现及契约用例各自完成后，按适用角色审查固定候选，运行任务级 `forge verify --task <task-id> --mode all`，以 `forge ledger readiness <task-id> --json` 检查缺口。满足批准的终点后，在任务 checkout 执行 `forge ledger close <task-id>`，再核对并按需清理任务工作树和运行目录。
 
-实现与契约测试分别派发；提交并锁定用例后，依据适用评审角色与实际验证证据补齐缺口。最终执行任务级 `forge verify --task <task-id> --mode all`，检查 `forge ledger readiness <task-id> --json`，按获准终点完成交付，再在任务 checkout 执行 `forge ledger close <task-id>`。成功后预览任务工作树与运行目录清理，核实删除范围再应用。详见[规格冻结](../02-engine/spec-and-freeze.md)、[验证与夹具](../02-engine/verify-and-fixtures.md)及[交付](../02-engine/delivery-and-ship.md)。
+从[完整开发流程](../02-workflow/ledger-and-evidence.md)开始，可以看到从确认到交付的各个环节。源码维护者可在完成构建后将命令中的 `forge` 换为 `bun run forge` 运行；本地书可用 `just docs-serve` 预览，或用 `just docs-build` 生成 `docs/book/`。
 
-更多配置见[实例配置与扩展契约](../03-workbench/instance-configuration.md)，升级见[实例与同步](../03-workbench/instance-and-sync.md)，更多 CLI 命令与排障入口见
-[CLI 命令树](../04-operations/cli-and-troubleshooting.md)。
-
-在线版本可从公开发行仓的 GitHub Pages 入口阅读。
-维护者也可以从源码运行 `just docs-serve`（底层 `bun run docs:serve`）预览，
-或运行 `just docs-build`（底层 `bun run docs:build`）生成 `docs/book/`。
-Mermaid 脚本随书提供，离线浏览无需外部脚本。
+源码路标：`src/cli/cli-workbench.ts`、`src/workbench-ops/install.ts`、`src/workbench-ops/repos.ts`、`src/workbench/doctor-hooks-trust.ts`、`src/ui/cli.ts`、`src/ui/http/server.ts`。
