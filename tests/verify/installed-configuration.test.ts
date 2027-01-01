@@ -65,6 +65,20 @@ test("T08 candidate package and installed skills carry the public verification c
         readFileSync(join(release, "dist", asset)),
       );
     }
+    const installedDocs = join(unpacked, "package/dist/docs");
+    const releaseDocs = join(release, "dist/docs");
+    const bookFiles = (root: string) =>
+      Array.from(new Bun.Glob("**/*").scanSync({ cwd: root, dot: true, onlyFiles: true })).sort();
+    expect(bookFiles(installedDocs)).toEqual(bookFiles(releaseDocs));
+    for (const page of [
+      "index.html",
+      "00-start/installation.html",
+      "00-start/quick-start.html",
+      "03-control-plane/workbench-and-config.html",
+    ])
+      expect(bookFiles(installedDocs)).toContain(page);
+    for (const path of bookFiles(releaseDocs))
+      expect(readFileSync(join(installedDocs, path)), path).toEqual(readFileSync(join(releaseDocs, path)));
     for (const path of new Bun.Glob("**/*").scanSync({ cwd: unpacked, dot: true, onlyFiles: true }))
       expect(readFileSync(join(unpacked, path), "utf8"), path).not.toContain(sentinel);
     const obsolete = "lang-check";

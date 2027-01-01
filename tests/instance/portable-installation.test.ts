@@ -96,6 +96,16 @@ test("T05/T12 portable distribution self-bootstraps outside the checkout", () =>
       expect(candidate.includes(privateMarker), path).toBe(false);
     }
   }
+  const docsRoot = join(source, "dist/docs");
+  const docsPaths = Array.from(new Bun.Glob("**/*").scanSync({ cwd: docsRoot, dot: true, onlyFiles: true }));
+  for (const chapter of ["index.html", "03-control-plane/workbench-and-config.html"])
+    expect(docsPaths).toContain(chapter);
+  for (const path of docsPaths) {
+    expect(files).toContain("package/dist/docs/" + path);
+    expect(readFileSync(join(s.root, "package/dist/docs", path)), path).toEqual(
+      readFileSync(join(docsRoot, path)),
+    );
+  }
   s.git(s.root, "clone", "--local", "--", kit, s.work);
   expect(s.git(s.work, "status", "--porcelain")).toBe("");
   const forge = join(s.root, "package/bin/forge");

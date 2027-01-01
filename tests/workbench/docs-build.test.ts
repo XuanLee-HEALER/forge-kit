@@ -82,8 +82,10 @@ test("B03 complete build finds both tools across PATH and Cargo homes and recove
       expect(log.some((line) => line.startsWith(`${bookTool} build `))).toBe(true);
       expect(log).toContain(`${mermaidTool} supports html`);
       expect(log).toContain(`${mermaidTool} `);
-      expect(readFileSync(join(dist, "docs/index.html"), "utf8")).toContain("forge-kit 设计与架构档案");
-      expect(readFileSync(join(dist, "docs/03-workbench/observatory.html"), "utf8")).toContain(
+      expect(readFileSync(join(dist, "docs/index.html"), "utf8")).toContain(
+        "ForgeKit：AI 时代的确定性开发工作流",
+      );
+      expect(readFileSync(join(dist, "docs/03-control-plane/observatory.html"), "utf8")).toContain(
         '<pre class="mermaid">',
       );
     };
