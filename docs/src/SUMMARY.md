@@ -1,44 +1,39 @@
 # 目录
 
-[导读：定位、术语与阅读路线](README.md)
+[序言：从承诺到交付](README.md)
 
-# 安装与上手
+# 开始使用
 
 - [安装、升级与卸载](00-start/installation.md)
 - [三分钟上手](00-start/quick-start.md)
-- [Rex 原生问答、审批与会话](00-start/rex.md)
 
-# 一、全局架构与设计决策
+# 一、理念、基座与设计哲学
 
-- [三层架构（L0 / L1 / L2）与职责边界](01-architecture/three-layers.md)
-- [源码四域拓扑与分层依赖红线](01-architecture/module-boundaries.md)
-- [关键设计取舍（ADR 汇总）](01-architecture/design-decisions.md)
+- [1. 我对开发工作流的理解](01-foundations/workflow-philosophy.md)
+- [2. 两大物理基座：Git 与 Codex](01-foundations/git-and-codex.md)
+- [3. Agent-First 的系统设计](01-foundations/agent-first-design.md)
 
-# 二、核心引擎设计（L2）
+# 二、完整开发流程
 
-- [任务账本、Schema 演进与证据模型](02-engine/ledger-and-evidence.md)
-- [阶段签收、转向与增量评审](02-engine/phase-checkpoint.md)
-- [规格冻结、独立派生与修订机制](02-engine/spec-and-freeze.md)
-- [固定版本评审、问题收敛与独立防护核对](02-engine/review-model.md)
-- [隔离验证、失败解析与历史夹具](02-engine/verify-and-fixtures.md)
-- [交付终点、Runbook 与快轨审批](02-engine/delivery-and-ship.md)
-- [父子任务、Absorb 与 Task Memory](02-engine/parent-child-and-memory.md)
-- [Guard 物理保险丝与 Hook 被动采集](02-engine/guard-and-hooks.md)
-- [黑匣子归档与多角色成本归因](02-engine/audit-and-cost.md)
+- [4. 任务账本与不可变证据](02-workflow/ledger-and-evidence.md)
+- [5. 规格对齐、独立派生与冻结](02-workflow/spec-and-freeze.md)
+- [6. 阶段签收、父子协作与长程记忆](02-workflow/phases-subtasks-memory.md)
+- [7. 固定版本评审与交付前安全核对](02-workflow/review-and-security.md)
+- [8. 因果验证与隔离执行](02-workflow/causal-verification.md)
+- [9. 受控交付与物理护栏](02-workflow/delivery-and-guard.md)
 
-# 三、工作台与可观测性（L1 & UI）
+# 三、工作台与人类控制面
 
-- [实例配置、Sync 同步与 Skill 定制](03-workbench/instance-and-sync.md)
-- [实例配置与扩展契约](03-workbench/instance-configuration.md)
-- [按需活地图（Scanner 与卡片探针）](03-workbench/living-map.md)
-- [Observatory 只读架构与实时推送](03-workbench/observatory.md)
+- [10. 工作台配置、扩展与按需活地图](03-control-plane/workbench-and-config.md)
+- [11. Observatory 四层观测台与成本归因](03-control-plane/observatory.md)
+- [12. Rex 原生终端协作](03-control-plane/rex.md)
 
-# 四、自举运维与维护手册
+# 四、总结与未来展望
 
-- [本地构建、自举开发与测试编排](04-operations/development-and-testing.md)
-- [CLI 命令树与常见排障](04-operations/cli-and-troubleshooting.md)
+- [13. 总结与未来展望：走向需求端与运维端](04-vision/roadmap-and-closing.md)
 
-# 五、工程实战与方法论
+---
 
-- [实战踩坑、演化复盘与架构取舍](05-practice/field-lessons.md)
-- [方法论、外部借鉴与背景知识](05-practice/methodology-and-references.md)
+[附录 A：CLI 速查与常见排障](99-appendix/cli-and-troubleshooting.md)
+
+[附录 B：源码架构、模块边界与自举维护](99-appendix/architecture-and-maintenance.md)

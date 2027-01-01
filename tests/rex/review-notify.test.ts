@@ -211,11 +211,11 @@ test("T09: CLI help and Rex chapter explain shared daemon per-pane isolation", (
       expect(result.code).toBe(0);
       return result.out;
     });
-    texts.push(readFileSync(join(import.meta.dir, "../../docs/src/00-start/rex.md"), "utf8"));
+    texts.push(readFileSync(join(import.meta.dir, "../../docs/src/03-control-plane/rex.md"), "utf8"));
     for (const text of texts) {
       expect(text).toContain("Codex 0.180+");
       expect(text).toContain("app-server-daemon");
-      expect(text).toMatch(/may ignore pane-specific variables|可能忽略窗格的环境变量/);
+      expect(text).toMatch(/may ignore pane-specific variables|可能忽略(?:个别)?窗格的环境变量/);
       expect(text).toContain("FORGE_REX_ASK=off codex --no-daemon");
     }
   } finally {

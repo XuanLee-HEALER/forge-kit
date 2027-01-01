@@ -67,7 +67,7 @@ test("B4 an old standalone Book can be built repeatedly and cleaned without losi
     const before = snapshot(s.book);
     s.ok(["bun", "run", "docs:build"]);
     expect(existsSync(s.manifest)).toBe(true);
-    expect(readFileSync(join(s.book, "index.html"), "utf8")).toContain("forge-kit 设计与架构档案");
+    expect(readFileSync(join(s.book, "index.html"), "utf8")).toContain("ForgeKit：AI 时代的确定性开发工作流");
     const backup = legacyBackup(s);
     expect(snapshot(backup)).toEqual(before);
     const managed = snapshot(s.book);
@@ -104,7 +104,7 @@ test("B4 docs:build forwards explicit destination, help and invalid arguments", 
   try {
     const custom = join(s.root, "custom book");
     s.ok(["bun", "run", "docs:build", "--dest-dir", custom]);
-    expect(readFileSync(join(custom, "index.html"), "utf8")).toContain("forge-kit 设计与架构档案");
+    expect(readFileSync(join(custom, "index.html"), "utf8")).toContain("ForgeKit：AI 时代的确定性开发工作流");
     expect(existsSync(s.book)).toBe(false);
     expect(existsSync(s.manifest)).toBe(false);
     const built = snapshot(custom);
@@ -172,7 +172,7 @@ exec "$REAL_MDBOOK" "$@"
       }
       if (!page) await Bun.sleep(50);
     }
-    expect(page).toContain("forge-kit 设计与架构档案");
+    expect(page).toContain("ForgeKit：AI 时代的确定性开发工作流");
     expect(existsSync(s.book)).toBe(false);
     expect(existsSync(s.manifest)).toBe(false);
     await stop();

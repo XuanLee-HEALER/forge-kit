@@ -23,7 +23,7 @@
 - **Guard 物理保险丝** — 在 Codex 工具调用边界检查受保护的 Git、账本和冻结文件操作。
 - **多仓工作台与父子 Absorb** — 将子任务及其符合条件的证据集成到父任务。
 - **Observatory** — 在本机浏览器只读实时观测任务进度与证据缺口。
-- **Rex 原生体验** — 在 macOS 原生界面回答问题、接收通知、通过面板审批和导航任务，并以自动命名识别 Codex 会话。无 Rex 时仍可使用终端工作流。参见 [Rex 指南](docs/src/00-start/rex.md)，后续将进一步深化与 Codex 和 Rex 的原生集成。
+- **Rex 原生体验** — 在 macOS 原生界面回答问题、接收通知、通过面板审批和导航任务，并以自动命名识别 Codex 会话。无 Rex 时仍可使用终端工作流。参见 [Rex 指南](docs/src/03-control-plane/rex.md)，后续将进一步深化与 Codex 和 Rex 的原生集成。
 
 ```mermaid
 flowchart TD

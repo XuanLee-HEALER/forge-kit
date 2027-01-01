@@ -2,7 +2,7 @@ import { expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const bookChapter = "/docs/03-workbench/observatory.html";
+export const bookChapter = "/docs/03-control-plane/observatory.html";
 
 /** Compare the served Observatory chapter to the bytes in the selected distribution. */
 export async function expectBookChapter(origin: string, dist: string) {

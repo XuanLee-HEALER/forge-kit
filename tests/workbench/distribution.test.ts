@@ -55,7 +55,7 @@ function historicalReadme() {
   }
 }
 
-const observatory = "03-workbench/observatory.html";
+const observatory = "03-control-plane/observatory.html";
 const currentDistribution = [".docs-output.json", "cli.js", "docs", "ui", "ui-server.js"];
 const uiOutput = ["cli.js", "ui-server.js", "ui/index.html", "ui/app.js", "ui/app.css"];
 
@@ -71,8 +71,8 @@ function checkBook(dist: string) {
   expect(readdirSync(join(dist, "ui")).sort()).toEqual(["app.css", "app.js", "index.html"]);
   const root = join(dist, "docs");
   const index = readFileSync(join(root, "index.html"), "utf8");
-  expect(index).toContain("forge-kit 设计与架构档案");
-  expect(readFileSync(join(root, observatory), "utf8")).toContain("Observatory 只读架构与实时推送");
+  expect(index).toContain("ForgeKit：AI 时代的确定性开发工作流");
+  expect(readFileSync(join(root, observatory), "utf8")).toContain("11. Observatory 四层观测台与成本归因");
   const summary = readFileSync(join(kit, "docs/src/SUMMARY.md"), "utf8");
   for (const [, chapter] of summary.matchAll(/\]\(([^()]+)\.md\)/g)) {
     const rendered = readFileSync(
@@ -122,17 +122,17 @@ function rebuildBook(s: ReturnType<typeof sandbox>, source: string, book: Return
   const custom = join(s.root, "custom-dist");
   const summaryPath = join(source, "docs/src/SUMMARY.md");
   const configPath = join(source, "docs/book.toml");
-  const oldChapter = join(source, "docs/src/01-architecture/obsolete.md");
+  const oldChapter = join(source, "docs/src/01-foundations/obsolete.md");
   const oldScript = join(source, "docs/obsolete-resource.js");
   const summary = readFileSync(summaryPath, "utf8");
   const config = readFileSync(configPath, "utf8");
   writeFileSync(oldChapter, "# Obsolete chapter\n");
   writeFileSync(oldScript, "console.log('obsolete fixture');\n");
-  writeFileSync(summaryPath, summary + "\n- [Obsolete chapter](01-architecture/obsolete.md)\n");
+  writeFileSync(summaryPath, summary + "\n[Obsolete chapter](01-foundations/obsolete.md)\n");
   writeFileSync(configPath, config.replace("additional-js = [", 'additional-js = ["obsolete-resource.js", '));
   runDocsBuild(s, ["scripts/build.ts", custom], source);
   const previous = checkBook(custom).map(([path]) => path);
-  const obsoleteChapter = "01-architecture/obsolete.html";
+  const obsoleteChapter = "01-foundations/obsolete.html";
   const obsoleteScript = previous.find((path) => /^obsolete-resource-[a-f\d]+\.js$/.test(path));
   expect(previous).toContain(obsoleteChapter);
   expect(obsoleteScript).toBeDefined();
@@ -173,7 +173,7 @@ function checkRefusals(s: ReturnType<typeof sandbox>, source: string, goodDist: 
   const outsideBefore = outputSnapshot(outside);
   const cases: [string, (entry: string) => void][] = [
     ["docs", (entry) => symlinkSync(outside, entry)],
-    ["docs/03-workbench", (entry) => symlinkSync(outside, entry)],
+    ["docs/03-control-plane", (entry) => symlinkSync(outside, entry)],
     ["docs/index.html", (entry) => symlinkSync(sentinel, entry)],
     [
       "docs/fonts/special.woff2",
@@ -419,7 +419,7 @@ function checkStandaloneVerification(bundlePath: string, bundle: string) {
     ),
   ).toEqual([]);
   expect(bundle).not.toContain("Forge UI listening on");
-  expect(bundle).not.toContain("forge-kit 设计与架构档案");
+  expect(bundle).not.toContain("ForgeKit：AI 时代的确定性开发工作流");
   const s = sandbox(bundlePath);
   try {
     s.fresh();

@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.13.34]
+
+- Reorganize the entire book around onboarding, workflow, control plane and maintenance, with a continuous case study and synchronized documentation contracts.
+
 ## [0.13.33]
 
 - Materialize asynchronous read models in bounded background workers with lightweight initial snapshots, freshness metadata, refresh completion notifications and binding-aware invalidation.

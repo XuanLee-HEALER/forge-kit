@@ -449,10 +449,9 @@ test(
       checkCleanup(rules);
 
       const design = (page: string) => readFileSync(join(sourceKit, "docs/src", page + ".md"), "utf8");
-      const runbook = design("02-engine/delivery-and-ship");
-      expect(runbook).toContain("--repo <repo> --repo <repo>");
-      checkWaiting(runbook);
-      const guard = design("02-engine/guard-and-hooks");
+      const delivery = design("02-workflow/delivery-and-guard");
+      expect(delivery).toMatch(/(?:--repo <repo> --repo <repo>|重复[^。\n]*--repo)/);
+      checkWaiting(delivery);
       for (const term of [
         "auth can-i",
         "port-forward",
@@ -460,13 +459,13 @@ test(
         "break-glass exit",
         "全局锁",
       ]) {
-        expect(guard).toContain(term);
+        expect(delivery).toContain(term);
       }
-      const memory = design("02-engine/parent-child-and-memory");
+      const memory = design("02-workflow/phases-subtasks-memory");
       for (const term of ["SessionStart", "PostCompact", "additionalContext", "systemMessage", "checkout"]) {
         expect(memory).toContain(term);
       }
-      expect(design("04-operations/cli-and-troubleshooting")).toContain("forge git sweep --task");
+      expect(design("99-appendix/cli-and-troubleshooting")).toContain("forge git sweep --task");
     } finally {
       s.cleanup();
       expect(existsSync(s.root)).toBe(false);
