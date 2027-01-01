@@ -1,6 +1,6 @@
 # 附录 A：CLI 速查与常见排障
 
-遇到故障，先定位入口、工作台和候选提交，再根据命令的响应判断问题属于参数、业务规则还是执行环境。自动化应分别保存退出状态、stdout 和脱敏后的 stderr。
+排障先定位入口、工作台及候选提交，再区分参数、业务规则与环境错误。自动化分别保存退出状态、stdout 和脱敏 stderr。
 
 ## 查看命令与参数
 
@@ -12,7 +12,7 @@ forge ledger readiness --help
 forge verify --help
 ```
 
-在套件源码根可用 `bun run forge --help` 查看本次 checkout 的命令树。Commander 在解析参数后才执行相应动作，正常帮助无需打开账本。定向验证的第一个 `--` 右侧属于被执行程序，例如右侧的 `--help` 可能真的启动子进程。
+在源码根用 `bun run forge --help` 查看本次 checkout 的命令树。Commander 解析参数后执行动作，帮助无需打开账本。定向验证首个 `--` 后是子程序参数，`--help` 也可能启动子进程。
 
 进程入口将未处理异常写入 stderr 并以 1 退出。部分命令另有结构化结果，例如 `forge skill status --json` 查询成功时退出 0，但 `status: "conflict"` 表示存在冲突。安装遇到冲突则返回非零并保留现有内容。
 
@@ -48,26 +48,26 @@ forge verify --help
 
 ## 交付显示证据缺口
 
-以下示例在目标工作台执行，令 `TASK` 为现有任务 ID，`REPO` 为登记仓名（根仓用 `.`）。
+在目标工作台设置 `TASK` 为任务 ID、`REPO` 为登记仓名（根仓用 `.`）。另设 `BRANCH` 为待查挂载分支，按仓与分支选择唯一挂载，逐挂载查询评审计划。
 
 ```sh
 forge ledger readiness "$TASK" --json
 forge ledger readiness "$TASK" --repo "$REPO" --json
 forge ledger memory "$TASK" --json
-forge ledger review-plan "$TASK" --json
+forge ledger review-plan "$TASK" --repo "$REPO" --branch "$BRANCH" --json
 ```
 
-1. 查看 readiness 的 `ready`、`missing` 和 `bindings`。有缺口时命令退出 1，但 stdout 可包含完整报告。
-2. 对照 `freeze_seq`、`required_evidence` 和候选 SHA。memory 的 `freshness` 表示证据绑定情况，`fresh` 仍须结合 `status` 判断通过与否。分支近期前进时，重新确认版本。
+1. 查看 readiness 的 `ready`、`missing` 和 `bindings`。缺口退出码为 1，stdout 仍可含完整报告。
+2. 对照 `freeze_seq`、`required_evidence` 和候选 SHA。memory 的 `freshness` 表示证据绑定情况，`fresh` 仍须结合 `status` 判断通过与否。分支前进后重新确认版本。
 3. 查看 `verification_hints` 和 `advisories`。前者给出准备或隔离建议，后者可指出 diff 体积；二者独立于交付缺口。
 4. 已启用阶段的任务再查 `forge ledger phase status "$TASK" --json`。局部签收支持增量评审，但最终全量门槛要求执行 `forge verify --task "$TASK" --mode all`，省略 `--stage`。
 5. 补齐缺失的当前候选证据后重新查询整体 readiness；子任务待处置时须先解决，单仓查询仍可能显示这类缺口。
 
-完整模式修改承诺后，按[规格与冻结](../02-workflow/spec-and-freeze.md)重新确认并冻结。多仓任务用 `forge ledger amend "$TASK" --scope requirement --repo "$REPO" --reason "本次获准的原因"` 限定范围，允许重复 `--repo`，非法或未挂载的仓使整次修订失败，省略则影响全任务评审。迁移规格目录时在修订中声明 `--spec-dir <dir>`，并核对人工确认的目标和重冻目录。
+完整模式改承诺后按[规格与冻结](../02-workflow/spec-and-freeze.md)重新确认并冻结。多仓任务用 `forge ledger amend "$TASK" --scope requirement --repo "$REPO" --reason "本次获准的原因"` 限定范围，可重复 `--repo`。非法或未挂载的仓使整次修订失败，省略则影响全任务评审。迁移规格目录时声明 `--spec-dir <dir>`，并核对人工确认的目标和重冻目录。
 
 基线豁免先用 `forge ledger waiver list --task "$TASK"` 查询，发起审批前确认改动已提交、工作树干净。待审时由主会话操作者单独发送 `批准 <bw-id>`，按回执核对仓、阶段和适用策略摘要。
 
-评审回执出现 `circuit_breaker.triggered: true` 时立即停止自动续修。仅在操作者明确授权后登记 `review-resume`，具体用法见 `forge ledger review-resume --help` 和[固定版本评审](../02-workflow/review-and-security.md)。
+评审回执出现 `circuit_breaker.triggered: true` 时立即停止自动续修。仅在操作者明确授权后登记 `review-resume`，见 `forge ledger review-resume --help` 和[固定版本评审](../02-workflow/review-and-security.md)。
 
 ## Guard 拒绝或报告 fail-closed
 
@@ -78,7 +78,7 @@ forge instance contract security --json
 forge instance show security default --json
 ```
 
-保留脱敏拒绝理由、工具类型和工作目录，核对命令实际访问的仓、分支和授权范围。执行异常可在本机查看 `.workbench/ledger/hook-errors.log` 的 `[guard]` 记录，普通策略拒绝未必有异常日志。工具宿主读取判定内容，单看进程退出状态无法确认允许执行。
+保留脱敏拒绝理由、工具类型与工作目录，核对实际仓、分支及授权。执行异常可在本机查看 `.workbench/ledger/hook-errors.log` 的 `[guard]` 记录，普通策略拒绝未必有异常日志。允许执行与否须读宿主判定内容，单看退出状态不足。
 
 若提交主题被拒绝，用 `forge instance show commit_policy default --json` 查询有效规则，再检查提交内容和 pathspec。涉及受保护分支、规格锁和生产目标时，按[受控交付与物理护栏](../02-workflow/delivery-and-guard.md)核对批准及目标。
 
@@ -89,7 +89,7 @@ forge ledger show "$TASK" --json
 forge ledger cost --task "$TASK" --json
 ```
 
-关账事务完成后才尝试自动归档，故出现警告时任务可能已是 `CLOSED`。归档 `summary.json` 中的 `partial` 表示数据不完整，`no_rollout` 表示找不到会话记录，费用为 `null` 时表示金额不可用。
+关账事务完成后才尝试自动归档，故有警告时任务可能已是 `CLOSED`。归档 `summary.json` 中的 `partial` 表示数据不完整，`no_rollout` 表示找不到会话记录，费用为 `null` 时表示金额不可用。
 
 修复会话来源后，如获准替换归档，可用 `forge ledger archive "$TASK"` 重建并核对覆盖范围。`--no-trace` 会移除已有追踪，须符合本次留存要求。
 
@@ -101,9 +101,9 @@ forge ui status --json
 forge doctor . --json
 ```
 
-第一条检查注册表，第二条查询 macOS LaunchAgent。若需要隔离服务问题，可在空闲端口执行 `forge ui serve --cwd . --port 4319`，访问 `http://127.0.0.1:4319/` 并在检查完成后停止前台进程。`forge ui open` 默认更新注册，但不会代为启动服务。
+前两条检查注册表和 macOS LaunchAgent。隔离服务问题时在空闲端口运行 `forge ui serve --cwd . --port 4319`，访问 `http://127.0.0.1:4319/`，检查后停止前台进程。`forge ui open` 默认更新注册，但不会代为启动服务。
 
-页面可打开时，核对当前实例和任务，检查浏览器网络面板的 `/api/health`、`/api/events` 及当前层快照请求。服务存活、事件到达和快照刷新是不同条件。页面 doctor 只诊断配置和账本读取，遇到安装或受管文件漂移时还需工作台级 doctor。
+核对页面实例和任务，在浏览器网络面板检查 `/api/health`、`/api/events` 及当前层快照请求。服务存活、事件到达和快照刷新是不同条件。页面 doctor 只诊断配置和账本读取，遇到安装或受管文件漂移时还需工作台级 doctor。
 
 ## 同步后仍用旧规则
 
@@ -112,9 +112,9 @@ forge instance show skill apply --json
 forge doctor . --json
 ```
 
-核对源码、实际安装版本、生效 Skill 的来源及 `.workbench/kit-lock.json`。套件源码变化后，已有实例的受管副本仍可能是旧版本；私有覆写也可能改变有效正文。先确认定制归属，再按[自举维护](architecture-and-maintenance.md)和[工作台配置](../03-control-plane/workbench-and-config.md)执行同步。
+核对源码、实际安装版本、生效 Skill 的来源及 `.workbench/kit-lock.json`。已有实例可能还用旧版受管副本，私有覆写可改变有效正文。先确认定制归属，再按[自举维护](architecture-and-maintenance.md)和[工作台配置](../03-control-plane/workbench-and-config.md)执行同步。
 
-会话压缩后出现 `[STALE]` 时，用 `forge ledger memory "$TASK" --json` 核对 `relay.stale_reasons`、冻结和实时 HEAD。缺少本地约定时查询 doctor 的压缩预算诊断，再核对 `AGENTS.local.md` 标记对。参见[阶段、子任务与记忆](../02-workflow/phases-subtasks-memory.md)。
+压缩出现 `[STALE]` 时用 `forge ledger memory "$TASK" --json` 核对 `relay.stale_reasons`、冻结和实时 HEAD。缺少本地约定时查询 doctor 的压缩预算诊断，再核对 `AGENTS.local.md` 标记对。参见[阶段、子任务与记忆](../02-workflow/phases-subtasks-memory.md)。
 
 ## 验证依赖或固定夹具缺失
 
@@ -169,12 +169,12 @@ forge git sweep --task "$TASK"
 forge ledger prune --heavy-runs --task "$TASK"
 ```
 
-关账后的 `sweepable` 是候选清单，须重新预览。核对分支已合入、工作树归属、保护项和删除范围，确认后分别加 `--apply`。sweep 保留活跃任务、保护分支、未合 PR 和脏工作树；Git 标记为 prunable 的工作树及其分支也会跳过。
+关账后重新预览 `sweepable` 候选。核对分支已合入、工作树归属、保护项和删除范围，确认后分别加 `--apply`。sweep 保留活跃任务、保护分支、未合 PR 和脏工作树；Git 标记为 prunable 的工作树及其分支也会跳过。
 
-heavy-runs 只选择 `CLOSED`、`CANCELLED`、`ABANDONED` 任务。重复 `--task` 可批量选择，任一 ID 无效或不在终态时整批拒绝；省略任务选择则预览所有终态任务。保留日志、报告、回执和轻量校验数据，完整检出或重型构建应放在 runs 之外的受管临时目录。
+heavy-runs 只选择 `CLOSED`、`CANCELLED`、`ABANDONED` 任务。重复 `--task` 可批量选择，任一 ID 无效或不在终态时整批拒绝；省略任务选择则预览所有终态任务。runs 仅存日志、报告、回执和轻量校验数据，完整检出及重型构建应使用受管临时目录。
 
-默认 manual 触发器需要手工发起，内置规则选择克隆、node_modules 及至少 256 MiB 的普通临时数据目录。登记报告、`protect_globs` 指定的路径和顶层 memory.md 受保护；内置规则选中的克隆或依赖目录含保护项时整树保留。用 `extra_globs` 显式选择目录可能清理其中未受保护的报告，预览和实际删除必须分别复核。
+默认 manual 触发器须手工发起，内置规则选择克隆、node_modules 及至少 256 MiB 的普通临时数据目录。账本登记报告、`protect_globs` 和顶层 memory.md 受保护，内置克隆或依赖目录含保护项时整树保留。**内置克隆、node_modules 及 `extra_globs` 显式选择的目录均可能删除未受保护的报告，预览只列候选路径。** 执行前先将日志、验收报告和轻量回执提取到任务 runs 顶层，核对可读性、登记路径及保护范围后再复查预览与执行。
 
 `--active-caches` 仅处理获配置授权的 OPEN 任务，要求 `allow_active_task_cleanup: true` 且 manual 触发器生效。按 `keep_recent` 保护近期缓存组，具体范围、触发器和门槛见[工作台配置](../03-control-plane/workbench-and-config.md)。
 
-检查清理结果的 `candidates`、`retained`、`deleted`、`failed`，其中字节统计为逻辑文件长度。退出非零时，部分其他候选可能已经删除；重新预览余项后再决定是否继续。
+检查清理结果的 `candidates`、`retained`、`deleted`、`failed`，字节数为逻辑文件长度。退出非零时，部分其他候选可能已经删除；重新预览余项后再决定是否继续。
