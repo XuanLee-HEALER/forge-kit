@@ -5,17 +5,13 @@ import { redactSecrets } from "../shared/redact";
 function forbiddenDirective(text: string): boolean {
   const normalized = text.normalize("NFKC").replace(/\s+/gu, " ");
   return (
-    /(?:确认规格|批准规格|(?<![\p{L}\p{N}])(?:confirm|approve) spec) +[a-z0-9._-]{3,80}/iu.test(normalized) ||
-    /(?:批准|(?<![\p{L}\p{N}])approve) +(?:rb-[a-z0-9-]+|[br]w-\d{4}-[a-f0-9]{4})/iu.test(normalized) ||
-    /(?:撤销|取消|作废|撤回|(?<![\p{L}\p{N}])(?:revoke|cancel)(?=[ :])) *(?:(?:发版|执行|runbook|release) *)?[:：]? *rb-[a-z0-9-]+/iu.test(
+    /(?:确认规格|批准规格|(?<![a-z0-9])(?:confirm|approve) spec) +[a-z0-9._-]{3,80}/iu.test(normalized) ||
+    /(?:批准|(?<![a-z0-9])approve) +(?:rb-[a-z0-9-]+|[br]w-\d{4}-[a-f0-9]{4})/iu.test(normalized) ||
+    /(?:撤销|取消|作废|撤回|(?<![a-z0-9])(?:revoke|cancel)(?=[ :])) *(?:(?:发版|执行|runbook|release) *)?[:：]? *rb-[a-z0-9-]+/iu.test(
       normalized,
     ) ||
-    /(?:快轨批准|快轨撤销|(?<![\p{L}\p{N}])fast-track (?:approve|revoke)) +ft-\d+-[a-f0-9]+/iu.test(
-      normalized,
-    ) ||
-    /(?:进入应急模式|撤销应急模式|(?<![\p{L}\p{N}])enter break-glass) +bg-\d{4}-[a-f0-9]{4}/iu.test(
-      normalized,
-    )
+    /(?:快轨批准|快轨撤销|(?<![a-z0-9])fast-track (?:approve|revoke)) +ft-\d+-[a-f0-9]+/iu.test(normalized) ||
+    /(?:进入应急模式|撤销应急模式|(?<![a-z0-9])enter break-glass) +bg-\d{4}-[a-f0-9]{4}/iu.test(normalized)
   );
 }
 
