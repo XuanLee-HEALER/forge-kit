@@ -130,7 +130,7 @@ forge verify --task "$TASK" --repo "$REPO" --mode all --plan
 4. 对照 `selected_stages`、`skipped_stages` 与 `when_globs`、`exclude_globs`、`depends_on`。不同 profile 有各自的计划和门槛。
 5. 检查回执中实际执行、继承和跳过计数。若阶段达到时限且日志显示零项业务失败，停止原样重试，由操作者结合日志裁决调整时限、排查环境或拆分测试。
 
-资源见证和回执复用条件见[因果验证与隔离执行](../02-workflow/causal-verification.md)。预演只用于核对输入与选择结果，不能充当通过回执。
+资源见证见[因果验证与隔离执行](../02-workflow/causal-verification.md)，回执复用条件见[验收体系与增量验收](../02-workflow/incremental-acceptance.md)。预演只用于核对输入与选择结果，不能充当通过回执。
 
 ## Rex 归属不明
 
