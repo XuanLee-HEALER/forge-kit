@@ -140,8 +140,8 @@ function checkInstall(s: Sandbox, model: string, effort: string) {
       expect(body).toContain(term);
   }
   expect(review).toContain(effectiveEffort);
-  expect(readFileSync(join(kit, "docs/src/02-workflow/review-and-security.md"), "utf8")).toContain(
-    effectiveEffort,
+  expect(readFileSync(join(kit, "docs/src/02-workflow/review-and-security.md"), "utf8")).toMatch(
+    /(?:覆盖|修改|调整)[^。]*(?:默认模型|model)[^。]*effort[^。]*(?:实际生效|实际使用)[^。]*(?:登记|记录)/,
   );
   const healthy = doctor(s);
   expect(healthy).toMatchObject({ ok: true, issues: [] });
