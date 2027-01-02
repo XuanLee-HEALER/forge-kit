@@ -7,6 +7,18 @@ import { selectAffectedTests } from "../../scripts/test-affected";
 // The CLI, installed kit, and hook subprocess tests exercise these implementations
 // without a static import edge. Include current implementation paths.
 const consumers = [
+  [
+    [
+      "cli/ledger/commands-task-evidence",
+      "cli/ledger/commands-delivery",
+      "cli/ledger/rex-automation",
+      "ledger/relay/relay-projection",
+      "ledger/release-checks/release-inspection",
+      "rex/relay-automation",
+      "rex/handoff-automation",
+    ],
+    ["rex/relay-handoff-contract"],
+  ],
   [["command-analysis/shell-segments", "command-analysis/shell-words"], ["audit/runtime-query-redaction"]],
   [["command-analysis/shell-ansi"], ["audit/runtime-query-redaction", "audit/archive-turn-seal"]],
   [
@@ -125,6 +137,7 @@ test("implicit consumers remain mapped without static edges or adjacent domain m
     "ledger",
     "cli",
     "workbench",
+    "rex",
   ];
   const unrelated = [...domains.map((domain) => `${domain}-other`), "independent"];
   const write = (path: string, content: string) => {

@@ -25,6 +25,8 @@ description: 开发正式需求或架构变更时，从规格分档、独立实�
 
 Forge 审批短语仅由操作者在有权主会话单独发送一行，或由 Rex 的 Forge: Approve Pending… 面板经操作者明确确认后提交该单行；均须核对既有 UserPromptSubmit 人工见证与账本结果。禁用 `forge ask`、`request_user_input` 或 `request_user_input_async` 收集这些短语。
 
+Rex 接力中仅供自动化的会话登记不能用于面板审批，由操作者在有权主会话人工输入单行。严格直连重新登记，或同工作台正常 resume 后独立复验与旧登记不同的 daemon 模式前台 Codex 进程身份，可恢复原面板资格；缺证仍使用人工单行。
+
 普通问题和裁决在 Rex 且 `forge rex status --json` 显示 `ask_attemptable: true` 时优先使用同步 `forge ask --json`（参数见 `forge ask --help`），只采用 `answered` 的完整答案。`ask_available: true` 表示客户端能力已证实，Guard 才会强制分流。非 Rex 或原生能力不可用时优先用 `request_user_input` 或 `request_user_input_async`，或单独简短提问并立即结束本轮。取消或超时须尊重操作者意图，禁止代选。禁止把待决问题埋在进度长文里，或用 `send_message_to_user_async` 提问后继续执行。
 
 冻结后的实施与修复阶段，主控只编排账本与规格、派发独立评审和验证、简报进展。业务及生产代码、数据库迁移、契约测试一律交给 `implementer` 修改，主控禁止直接改动。
@@ -48,7 +50,7 @@ forge ledger relay <task-id> --summary "<进度摘要>" --next "<精确下一步
   --completed "<已完成切片>" --remaining "<剩余切片>" --risk "<风险>"
 ```
 
-可重复传入 `--completed`、`--remaining` 和 `--risk`，也可省略。收到成功回执后，建议关闭旧主会话并新开主会话执行 `$ready`。任务保持 OPEN，发版移交继续用 `handoff`。
+可重复传入 `--completed`、`--remaining` 和 `--risk`，也可省略。Rex 中可选 `--spawn`，或登记后运行 `forge rex relay <task-id>`，支持 `--layout split|tab`、`--focus`、`--json`。账本先提交，任务保持 OPEN；新会话只带入 `$ready <task-id>`，保留旧会话。核对 `spawn` 回执，重复或结果不确定时先查可能已创建的窗格，明确未创建时可重试或手工新开主会话执行 `$ready <task-id>`。自动接力不传递人工审批指令；发版移交继续用 `handoff`。
 
 1. **定档和确认。** 默认完整模式。只有改动局部单纯、未触及核心不变量或关键契约、主干已有覆盖三者均满足才用轻量模式。用 grill 收敛需求。
 2. **冻结。** 完整模式先由操作者确认 SSOT 并授权开工，核实账本已有人工 `SPEC_CONFIRMED`。Live Contract First：涉及外部 CLI、Daemon、OS、数据库或外部 API 协议时，Root 在派生技术规格前组织已有授权内的最小只读真机探测，记录目标、版本/环境、真实参数、输出或载荷结构、退出/响应状态及脱敏证据位置。禁止写业务状态、读取秘密或扩大权限。用命名角色 `implementer` 将同一 SSOT、生效实例规则和共同脱敏探测事实分别交给两个无共享历史的作者，一位产出 tech-spec.md，另一位产出 test-spec.md，各有独立任务书、仅写自己的文件，互不读取对方产物。技术规格据实确定协议、输入输出与错误边界，测试规格明确真实入口的非交互真机门禁、断言与证据。独立命名角色 `reviewer` 新上下文同读三份规格、共同事实、实际入口，按工作台根 `.agents/skills/review/references/spec-review-framework.md` 与 risk-rubric.md 执行五维评审。无法探测或实测时明示缺口、原因和待核实契约，关键缺证按 incomplete 处置，Mock 或编译结果不得充作真机通过证明。首次派发每位 `implementer` 和 `reviewer` 时均显式使用 `fork_turns="none"`。按框架四类分流，主控仅向各作者回传归属其文件的必要摘要，保持互盲；修订后独立复核三份规格。SSOT 歧义由操作者裁决，首冻前修改后重新展示确认。阻断、歧义和关键缺证清零，两份派生规格评审通过、SSOT 承诺及风险边界一致时，自动冻结三份文件并进入双轨实施。轻量模式以用户确认的 `scope.md` 冻结。变更其中的交付范围须经用户确认，以 `requirement` 或 `invariant` 范围 amend。仅修订测试或技术方案时保留已冻结的范围承诺。使用 `forge ledger freeze <task-id>`。

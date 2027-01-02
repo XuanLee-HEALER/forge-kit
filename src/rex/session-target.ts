@@ -29,9 +29,12 @@ export function terminalPid(reply: Record<string, unknown>, which: "child" | "fo
   return typeof value === "number" && Number.isSafeInteger(value) && value > 1 ? value : null;
 }
 
-function terminalProcess(selector: string, block: string, deadline: number) {
+function terminalProcess(selector: string, block: string, deadline: number, autostart = true) {
   return parseRexObject(
-    runRex(["block", "call", "-s", selector, "-b", block, "process"], deadline - Date.now()),
+    runRex(
+      [...(autostart ? [] : ["--autostart=false"]), "block", "call", "-s", selector, "-b", block, "process"],
+      deadline - Date.now(),
+    ),
   );
 }
 
@@ -54,13 +57,26 @@ function foregroundDirectory(reply: Record<string, unknown>): string | null {
 }
 
 /** Confirm that the selected terminal owns the same live foreground Codex process. */
-export function confirmTarget(target: SessionTarget, root: string | null, deadline: number): boolean {
-  const reply = terminalProcess(target.selector, target.block, deadline);
+export function confirmTarget(
+  target: SessionTarget,
+  root: string | null,
+  deadline: number,
+  automation?: { cwd?: string; directChild?: boolean },
+): boolean {
+  const reply = terminalProcess(target.selector, target.block, deadline, !automation);
   if (!reply || terminalPid(reply, "foreground") !== target.identity.pid) return false;
+  if (
+    automation &&
+    (!validTerminalObservation(reply) ||
+      reply.last_exit != null ||
+      (automation.cwd && foregroundDirectory(reply) !== automation.cwd))
+  )
+    return false;
   if (root && localWorkbenchDirectory(object(reply.foreground)?.cwd)?.root !== root) return false;
   const child = terminalPid(reply, "child");
   return Boolean(
     child &&
+      (!automation?.directChild || (child === target.identity.pid && reply.child !== null)) &&
       terminalProcessSnapshot(deadline - Date.now())?.contains(target.identity, child) &&
       Date.now() < deadline,
   );

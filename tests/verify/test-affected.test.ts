@@ -397,6 +397,7 @@ const bookConsumers = [
   "tests/workbench/distribution.test.ts",
   "tests/workbench/docs-build.test.ts",
   "tests/workbench/public-docs-contract.test.ts",
+  "tests/workbench/rex-relay-docs-r1.test.ts",
   "tests/workbench/standalone-book.test.ts",
 ];
 const docChange = "docs/src/03-control-plane/rex.md";

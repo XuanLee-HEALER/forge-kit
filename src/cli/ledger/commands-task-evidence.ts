@@ -1,4 +1,4 @@
-import type { Command } from "commander";
+import { type Command, Option } from "commander";
 import { collectOption, preserveLeadingOperands } from "../../cli-base/cli-options";
 import { commandHelp, reviewRecordUsage, reviewResumeUsage } from "./command-help";
 
@@ -119,13 +119,19 @@ every changed path, including both sides of a rename.`,
 
   taskLeaf(ledger, "relay", "Record progress for the next main session")
     .usage(
-      "<task_id> --summary <text> --next <text> [--completed <item>]... [--remaining <item>]... [--risk <note>]...",
+      "<task_id> --summary <text> --next <text> [--completed <item>]... [--remaining <item>]... [--risk <note>]... [--spawn [--layout split|tab] [--focus]] [--json]",
     )
     .requiredOption("--summary <text>", "Current task progress")
     .requiredOption("--next <text>", "Exact next step")
     .option("--completed <item>", "Repeat for each completed slice", collectOption)
     .option("--remaining <item>", "Repeat for each remaining slice", collectOption)
     .option("--risk <note>", "Repeat for each risk", collectOption)
+    .option("--spawn", "Start a fresh Rex Codex session after recording the relay")
+    .addOption(
+      new Option("--layout <layout>", "Rex split (default) or tab (new window)").choices(["split", "tab"]),
+    )
+    .option("--focus", "Focus the new Rex pane")
+    .option("--json", "Print JSON receipt")
     .addHelpText(
       "after",
       "\nRecords the latest progress and attached HEADs for an OPEN task and publishes relay.md.\n" +
@@ -134,15 +140,30 @@ every changed path, including both sides of a rename.`,
         "\nOn failure, keep the old main session open. Check the OPEN task ID and nonblank --summary and --next.\n" +
         "For snapshot errors, check the attached task checkout and its branch and HEAD.\n" +
         "For write errors, check ledger and card write access. If the card could not be restored,\n" +
-        "check the committed relay with forge ledger memory <task_id> --json. Fix the write issue and retry.",
+        "check the committed relay with forge ledger memory <task_id> --json. Fix the write issue and retry.\n" +
+        "With --spawn, the committed receipt includes the Rex result and its recovery guidance.",
     )
-    .action((taskId, options) =>
-      withLedger(async (db) => {
+    .action(async (taskId, options) => {
+      if (!options.spawn && (options.layout !== undefined || options.focus))
+        throw new Error("--layout and --focus require --spawn");
+      if (!options.spawn) {
+        return withLedger(async (db) => {
+          if (!taskId) throw new Error("Expected task ID");
+          const { recordRelay } = await import("../../ledger/relay/relay");
+          console.log(JSON.stringify(recordRelay(db, taskId, options), null, 2));
+        });
+      }
+      const automation = await import("./rex-automation");
+      const root = automation.automationRoot();
+      return withLedger(async (db) => {
         if (!taskId) throw new Error("Expected task ID");
         const { recordRelay } = await import("../../ledger/relay/relay");
-        console.log(JSON.stringify(recordRelay(db, taskId, options), null, 2));
-      }),
-    );
+        const result = recordRelay(db, taskId, options);
+        const { receipt: spawn, ok } = automation.consumeRelay(db, root, taskId, options, result.seq);
+        console.log(JSON.stringify({ ...result, guidance: spawn.guidance, spawn }, null, 2));
+        if (!ok) process.exitCode = 1;
+      });
+    });
 
   taskLeaf(ledger, "review-record", "Register an independent review")
     .usage(reviewRecordUsage)

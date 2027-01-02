@@ -1,12 +1,21 @@
-import type { Command } from "commander";
+import { type Command, Option } from "commander";
+import { preserveOptionValueSyntax } from "../cli-base/cli-options";
 import { registerBinding } from "./binding";
 import { registerNavigation } from "./navigation";
 import { registerPending } from "./pending-cli";
 import { registerSessions } from "./sessions-cli";
 import type { AskOptions } from "./ask";
+import type { HandoffReceipt, RelayOutcome } from "./automation-receipts";
+import type { RelayOptions } from "./relay-automation";
 
 /** Attach Rex commands without probing the client or loading configuration during help. */
-export function registerRexCommands(program: Command) {
+export function registerRexCommands(
+  program: Command,
+  actions: {
+    independentRelay: (task: string, options: RelayOptions) => Promise<RelayOutcome>;
+    independentHandoff: (task: string, to: string, note?: string) => Promise<HandoffReceipt>;
+  },
+) {
   const rex = program.command("rex").description("Manage optional Rex native integration");
   for (const verb of ["install", "uninstall"] as const) {
     rex
@@ -34,6 +43,30 @@ export function registerRexCommands(program: Command) {
     .action(async ({ json }: { json?: boolean }) => {
       const { rexStatus } = await import("./status");
       console.log(JSON.stringify(rexStatus(), null, json ? undefined : 2));
+    });
+  preserveOptionValueSyntax(rex.command("relay <task_id>"), true)
+    .description("Start a new Codex session from the current committed relay")
+    .addOption(
+      new Option("--layout <layout>", "Rex split (default) or tab (new window)").choices(["split", "tab"]),
+    )
+    .option("--focus", "Focus the new Rex pane")
+    .option("--json", "Print a single JSON receipt")
+    .allowExcessArguments(false)
+    .action(async (task, options) => {
+      const { receipt, ok } = await actions.independentRelay(task, options);
+      console.log(JSON.stringify(receipt, null, options.json ? undefined : 2));
+      if (!ok) process.exitCode = 1;
+    });
+  preserveOptionValueSyntax(rex.command("handoff <task_id>"), true)
+    .description("Submit the current handoff witness to one live Rex session")
+    .requiredOption("--to <target>", "Full session name, session ID or block ID")
+    .option("--note <text>", "Fact data for the notification")
+    .option("--json", "Print a single JSON receipt")
+    .allowExcessArguments(false)
+    .action(async (task, options) => {
+      const result = await actions.independentHandoff(task, options.to, options.note);
+      console.log(JSON.stringify(result, null, options.json ? undefined : 2));
+      if (result.status !== "dispatched") process.exitCode = 1;
     });
   registerPending(rex);
   registerSessions(rex);

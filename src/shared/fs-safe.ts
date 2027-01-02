@@ -63,7 +63,16 @@ export function withBoundRegularFile<T, I extends number | bigint>(
   }
 }
 
-type AtomicWriteOptions = { mode?: number; temporaryPath?: string; fsync?: boolean };
+type AtomicWriteOptions = {
+  mode?: number;
+  temporaryPath?: string;
+  fsync?: boolean;
+  directory?: {
+    open(name: string, flags: number, mode: number): number | undefined;
+    rename(source: string, target: string): void;
+    remove(name: string): void;
+  };
+};
 
 /**
  * Publish UTF-8 text or raw bytes by renaming a new file within the target directory.
@@ -82,6 +91,21 @@ export function atomicWriteFile(
   if (dirname(path) !== dirname(temporaryPath) || basename(path) === basename(temporaryPath))
     throw new Error("Expected a distinct temporary file in the destination directory");
   const { O_WRONLY, O_CREAT, O_EXCL, O_NOFOLLOW } = safeFs.constants;
+  const directory = options.directory;
+  if (directory) {
+    const temporary = basename(temporaryPath);
+    replaceWithTemporaryFile(bytes, {
+      create: () => {
+        const fd = directory.open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode);
+        if (fd === undefined) throw new Error("Cannot create bound temporary file");
+        return fd;
+      },
+      publish: () => directory.rename(temporary, basename(path)),
+      remove: () => directory.remove(temporary),
+      fsync,
+    });
+    return;
+  }
   replaceWithTemporaryFile(bytes, {
     create: () => safeFs.openSync(temporaryPath, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode),
     publish: () => safeFs.renameSync(temporaryPath, path),

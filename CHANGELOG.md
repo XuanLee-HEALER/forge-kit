@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.13.36]
+
+- Establish five-dimensional specification review, including vertical traceability, independent specification comparison, resilient design, verifiable tests and issue routing, with a shared security rubric from specification review through independent pre-delivery inspection.
+- Add optional Rex relay spawning with sequence-based deduplication, readiness verification and manual recovery, and targeted handoff notifications with live session identity checks, ledger-bound facts and strict human approval isolation. Preserve ledger receipts when the optional operation fails.
+- Synchronize the managed workflow skills, book and source and kit versions.
+
 ## [0.13.35]
 
 - Add repository-local development skills with an explicit synchronization command, keeping them separate from managed workbench assets and portable releases.

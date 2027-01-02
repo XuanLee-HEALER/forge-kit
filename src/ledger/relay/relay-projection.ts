@@ -1,3 +1,4 @@
+import { verify as verifyChain } from "../base/chain-check";
 import { redactSecrets } from "../../shared/redact";
 import { trimUtf8 } from "../base/text";
 import { getSpecState } from "../spec/spec-state";
@@ -129,4 +130,18 @@ export function latestRelay(
     if (binding.liveHead && binding.liveHead !== head) reasons.push("live_head_changed:" + target);
   }
   return { ...relay, seq: row.seq, stale: reasons.length > 0, stale_reasons: reasons };
+}
+
+/** Read an intact, current relay in a single ledger snapshot for external consumers. */
+export function currentRelay(ledger: TaskReadAccess, taskId: string, expected?: number): number | null {
+  return ledger.db
+    .transaction(() => {
+      if (ledger.getTask(taskId)?.status !== "OPEN" || !verifyChain(ledger, taskId).ok) return null;
+      const bindings = relayBindings(ledger, taskId);
+      const relay = latestRelay(ledger, taskId, undefined, bindings);
+      if (!relay || relay.stale || (expected !== undefined && relay.seq !== expected)) return null;
+      if (bindings.length !== relay.repos.length || bindings.some(({ liveHead }) => !liveHead)) return null;
+      return relay.seq;
+    })
+    .deferred();
 }

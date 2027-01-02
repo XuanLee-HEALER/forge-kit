@@ -78,13 +78,27 @@ evidence_advancements when the proof fills a gate gap at its target.
 /** Bind handoff and resume to the current workbench at action time. */
 export function registerHandoffCommands(ledger: Command) {
   taskLeaf(ledger, "handoff", "Hand off a verified task for release")
-    .usage("<task_id> [--session-id <id>] [--sql <host>:<path>]... [--rollback <note>]")
+    .usage(
+      "<task_id> [--session-id <id>] [--sql <host>:<path>]... [--rollback <note>] [--notify-session <target> [--note <text>]] [--json]",
+    )
     .option("--session-id <id>")
     .option("--sql <host:path>", "Repeat for each file", collectOption)
     .option("--rollback <note>")
-    .addHelpText("after", "\n" + commandHelp.handoff)
-    .action((taskId, options) =>
-      withLedger(async (db) => {
+    .option("--notify-session <target>", "Notify a live Rex session after committing the handoff")
+    .option("--note <text>", "Fact data for the notification")
+    .option("--json", "Print JSON receipt")
+    .addHelpText(
+      "after",
+      "\n" +
+        commandHelp.handoff +
+        "\nWith --notify-session, verify the notification receipt separately from the committed handoff.",
+    )
+    .action(async (taskId, options) => {
+      if (options.note !== undefined && options.notifySession === undefined)
+        throw new Error("--note requires --notify-session");
+      const automation = options.notifySession !== undefined ? await import("./rex-automation") : undefined;
+      const root = automation?.automationRoot();
+      return withLedger(async (db) => {
         const id = requireId(taskId, "Expected task ID");
         const { handoff } = await import("../../ledger/delivery/handoff");
         const { lifecycleSession } = await import("../../ledger/base/session");
@@ -96,9 +110,22 @@ export function registerHandoffCommands(ledger: Command) {
           undefined,
           lifecycleSession(options.sessionId),
         );
-        console.log(JSON.stringify(result, null, 2));
-      }),
-    );
+        if (!automation || !root) {
+          console.log(JSON.stringify(result, null, 2));
+          return;
+        }
+        const notification = automation.consumeHandoff(
+          db,
+          root,
+          id,
+          options.notifySession,
+          options.note,
+          result.ledger_tip,
+        );
+        console.log(JSON.stringify({ ...result, notification }, null, 2));
+        if (notification.status !== "dispatched") process.exitCode = 1;
+      });
+    });
 
   taskLeaf(ledger, "resume", "Resume a handed-off task")
     .usage("<task_id> [--reason <note>]")

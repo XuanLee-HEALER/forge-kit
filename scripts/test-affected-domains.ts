@@ -24,6 +24,7 @@ export const docsSourceTests = [
   "tests/workbench/distribution.test.ts",
   "tests/workbench/docs-build.test.ts",
   "tests/workbench/public-docs-contract.test.ts",
+  "tests/workbench/rex-relay-docs-r1.test.ts",
   "tests/workbench/standalone-book.test.ts",
 ];
 
@@ -366,7 +367,17 @@ export const testDomains: readonly [readonly string[], readonly string[]][] = [
     ["src/cli/ledger/commands-task-evidence.ts"],
     ["guard", "hooks", "instance", "ship", "ui", "upgrade", "verify"],
   ],
-  [["src/cli/ledger/cli-evidence.ts", "src/cli/ledger/commands-task-evidence.ts"], ["rex"]],
+  [
+    [
+      "src/cli/ledger/cli-evidence.ts",
+      "src/cli/ledger/commands-task-evidence.ts",
+      "src/cli/ledger/commands-delivery.ts",
+      "src/cli/ledger/rex-automation.ts",
+      "src/ledger/relay/relay-projection.ts",
+      "src/ledger/release-checks/release-inspection.ts",
+    ],
+    ["rex"],
+  ],
   [["src/ledger/domain-queries/task-history.ts"], ["cli", "instance", "upgrade", "verify"]],
   [["src/cli/ledger/stats.ts"], ["upgrade"]],
   [["src/ledger/domain-queries/stats.ts"], ["cli", "upgrade"]],

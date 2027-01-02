@@ -1,6 +1,6 @@
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { lockFileDescriptor } from "../ledger/base/publication-lock";
 import { samePhysicalFile } from "../shared/fs-safe";
 
@@ -28,10 +28,14 @@ function verifyPrivateFile(fd: number, path: string): void {
     throw new Error("Unsafe Rex data file");
 }
 
+type BoundDirectory = { open(name: string, flags: number, mode?: number): number | undefined };
+
 /** Read a private regular file, distinguishing absence from unsafe or unreadable data. */
-export function readPrivateFile(path: string): string | null {
-  if (!lstatSync(path, { throwIfNoEntry: false })) return null;
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+export function readPrivateFile(path: string, directory?: BoundDirectory): string | null {
+  const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+  if (!directory && !lstatSync(path, { throwIfNoEntry: false })) return null;
+  const fd = directory ? directory.open(basename(path), flags) : openSync(path, flags);
+  if (fd === undefined) return null;
   try {
     verifyPrivateFile(fd, path);
     return new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(fd));
@@ -41,15 +45,23 @@ export function readPrivateFile(path: string): string | null {
 }
 
 /** Serialize writers on a stable file with a bounded lock wait. */
-export function withPrivateLock<T>(path: string, operation: () => T): T {
-  const fd = openSync(
-    path,
-    constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-    0o600,
-  );
+export function withPrivateLock<T>(
+  path: string,
+  operation: () => T,
+  timeout = 1000,
+  directory?: BoundDirectory,
+): T {
+  const flags = constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+  const deadline = Date.now() + timeout;
+  let fd = directory ? directory.open(basename(path), flags, 0o600) : openSync(path, flags, 0o600);
+  // A competing openat(O_CREAT) can transiently observe ENOENT during creation.
+  while (fd === undefined && directory && Date.now() < deadline) {
+    Bun.sleepSync(10);
+    fd = directory.open(basename(path), flags, 0o600);
+  }
+  if (fd === undefined) throw new Error("Rex data lock unavailable");
   try {
     verifyPrivateFile(fd, path);
-    const deadline = Date.now() + 1000;
     for (;;) {
       const acquired = lockFileDescriptor(fd, true);
       if (acquired) break;

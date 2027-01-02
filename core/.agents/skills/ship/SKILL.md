@@ -56,7 +56,7 @@ Forge 审批短语仅由操作者在有权主会话单独发送一行，或由 R
 
 ## 功能线程移交与发布批次
 
-功能线程完成验证及 PR 分诊，逐仓同步 HEAD 后执行 `forge ledger handoff <task-id>`，把 Forge-Task、Verified-Head、Ledger-Tip 见证附入 PR，止于 HANDED_OFF。需改实现时先 `forge ledger resume <task-id>`，复验后重新移交。
+功能线程完成验证及 PR 分诊，逐仓同步 HEAD 后执行 `forge ledger handoff <task-id>`，把 Forge-Task、Verified-Head、Ledger-Tip 见证附入 PR，止于 HANDED_OFF。需改实现时先 `forge ledger resume <task-id>`，复验后重新移交。Rex 中可选 `--notify-session <target>`，或使用 `forge rex handoff <task-id> --to <target>` 投递已有见证；目标须为同工作台唯一且仍在运行的 Codex 会话，`--note` 仅补充事实。核对 `notification` 回执，失败保留移交见证；结果不确定时先核对目标输入，禁止自动重发或改投。接收方自行核验再按原权限建批或吸收，禁止转交任何人工审批、撤销或豁免指令。
 
 发布线程用 `forge ledger release create --title "<title>" --from-handoffs` 或显式任务列表建批，`forge ledger release verify <rel-id>` 核验实时 PR。出现版本漂移时暂停相应批次并退回功能线程。使用 `forge ledger release runbook <rel-id>` 汇集确定的动作，在主会话取得精确批准。获批主会话按返回的 `human_merges` 顺序和发版单动作逐项核对规范 PR URL、源分支、目标分支、固定 HEAD、必需检查及可用的 base 证据。核对通过后用 `gh pr merge <pr> --merge --match-head-commit <head>` 提交，随后核验远端结果。平台拒绝或命令异常时先核实远端，无法确认成功再请操作者处理。授权失效、证据不足或漂移时暂停相关项，保留已确认结果。发布线程刷新各仓固定目标分支的 origin 跟踪引用，运行 `forge ledger release verify <rel-id>` 核验远端结果及固定 HEAD 可达性。核验通过后记录其余已批准动作的回执，再完成 runbook 及 release。
 
