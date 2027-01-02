@@ -14,6 +14,32 @@ type Record = {
   block_id: string | null;
 };
 
+/** Validate persisted operation records before using or publishing journal state. */
+function decodeJournal(persisted: string | null): Record[] {
+  const records: Record[] = persisted === null ? [] : JSON.parse(persisted);
+  const keys = new Set<string>();
+  if (!Array.isArray(records)) throw new Error("Invalid Rex relay journal");
+  for (const row of records) {
+    if (
+      !row ||
+      Object.keys(row).length !== 4 ||
+      typeof row.task_id !== "string" ||
+      !safeTaskId(row.task_id) ||
+      !Number.isSafeInteger(row.relay_seq) ||
+      row.relay_seq <= 0 ||
+      !["uncertain", "spawned", "retryable"].includes(row.phase) ||
+      (row.block_id !== null && !safeBlockId(row.block_id)) ||
+      (row.phase === "spawned" && !row.block_id) ||
+      (row.phase === "retryable" && row.block_id !== null)
+    )
+      throw new Error("Invalid Rex relay journal");
+    const key = row.task_id + ":" + row.relay_seq;
+    if (keys.has(key)) throw new Error("Duplicate Rex relay operation");
+    keys.add(key);
+  }
+  return records;
+}
+
 /** Serialize each operation against a workbench-local journal, preserving all other sequences. */
 export function withRelayOperation<T>(
   root: string,
@@ -36,32 +62,16 @@ export function withRelayOperation<T>(
   return withBoundDirectory(root, [".workbench", "rex-relays"], (bound) => {
     verifyDirectory();
     const file = join(directory, "operations.json");
+    const lock = join(directory, "operations.lock");
+    // Reject unsafe existing state before creating a persistent lock file. Once the lock
+    // exists, read under that lock to avoid racing a concurrent atomic journal publication.
+    if (!lstatSync(lock, { throwIfNoEntry: false })) decodeJournal(readPrivateFile(file, bound));
     return withPrivateLock(
-      join(directory, "operations.lock"),
+      lock,
       () => {
         verifyDirectory();
         let persisted = readPrivateFile(file, bound);
-        const records: Record[] = persisted === null ? [] : JSON.parse(persisted);
-        const keys = new Set<string>();
-        if (!Array.isArray(records)) throw new Error("Invalid Rex relay journal");
-        for (const row of records) {
-          if (
-            !row ||
-            Object.keys(row).length !== 4 ||
-            typeof row.task_id !== "string" ||
-            !safeTaskId(row.task_id) ||
-            !Number.isSafeInteger(row.relay_seq) ||
-            row.relay_seq <= 0 ||
-            !["uncertain", "spawned", "retryable"].includes(row.phase) ||
-            (row.block_id !== null && !safeBlockId(row.block_id)) ||
-            (row.phase === "spawned" && !row.block_id) ||
-            (row.phase === "retryable" && row.block_id !== null)
-          )
-            throw new Error("Invalid Rex relay journal");
-          const key = row.task_id + ":" + row.relay_seq;
-          if (keys.has(key)) throw new Error("Duplicate Rex relay operation");
-          keys.add(key);
-        }
+        const records = decodeJournal(persisted);
         const prior = records.find((row) => row.task_id === task && row.relay_seq === seq);
         return callback(prior, (phase, block_id) => {
           verifyDirectory();
