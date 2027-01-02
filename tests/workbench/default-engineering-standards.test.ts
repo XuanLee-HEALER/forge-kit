@@ -151,38 +151,44 @@ test("C10 instance template and review documentation describe the same rule cont
     /engineering:[\s\S]*invariants:[\s\S]*preferences:[\s\S]*disabled: true[\s\S]*repos:[\s\S]*disabled: false/,
   );
   const instance = readFileSync(join(kit, "docs/src/03-control-plane/workbench-and-config.md"), "utf8");
-  const engineering = instance.split("### 工程规范与实例偏好")[1].split(/^#{2,3} /m)[0];
+  const engineering = instance;
   for (const rule of [
-    /Engineering Invariants.*Implementation Preferences.*Baseline Conventions/,
-    /先应用内置清单，再应用全局设置，最后分别叠加各仓设置/,
-    /不变量仅接受.*追加.*禁止.*disabled.*内置 ID 重用.*仓级覆盖全局/,
-    /disabled: true.*关闭.*保留原文/,
-    /disabled: false.*恢复原文/,
-    /默认范围.*验证整个扩展/,
-    /不变量与冻结规格.*优先.*可依实际语境或语言惯例直接偏离/,
-    /Tech Stack Check.*偏离审批继续按原流程/,
+    /Engineering Invariants[\s\S]*Implementation Preferences[\s\S]*Baseline Conventions/,
+    /(?:内置|默认)[^。]*(?:全局)[^。]*(?:仓级|各仓|仓库)/,
+    /不变量[^。]*(?:仅|只)[^。]*追加[^。]*(?:禁止|不得|不能)[^。]*disabled[^。]*(?:内置 ID|重复 ID)[^。]*(?:覆盖|重用)/,
+    /disabled: true[^。]*(?:关闭|禁用)[^。]*(?:保留|不删除)[^。]*原文/,
+    /disabled: false[^。]*(?:恢复|重新启用)[^。]*(?:原文|原规则)/,
+    /默认范围[^。]*(?:验证|校验)[^。]*(?:整个|完整)[^。]*扩展/,
+    /不变量与冻结规格[^。]*优先/,
+    /(?:语境|上下文|语言惯例)[^。]*(?:偏离|调整)/,
+    /Tech Stack Check[^。]*(?:偏离[^。]*审批|审批[^。]*偏离)/,
   ])
     expect(engineering).toMatch(rule);
   const review = readFileSync(join(kit, "docs/src/02-workflow/review-and-security.md"), "utf8");
-  const guidance = review.split("## 固定范围和独立角色")[1].split(/^## /m)[0];
+  const guidance = review;
+  const risk = review.split(/^## /m).find((section) => section.includes("risk-rubric.md")) ?? "";
   const assessment =
-    /不变量必须满足[\s\S]*risk-rubric\.md[^。]*真实入口[^。]*频次[^。]*信任边界[^。]*(?:实际|可观察)损失/;
-  const blocking = /Must-Fix[^。]*阻断/;
+    /(?=[\s\S]*(?:真实|合法|实际)入口)(?=[\s\S]*(?:频次|频率))(?=[\s\S]*信任边界)(?=[\s\S]*(?:实际|可观察)损失)[\s\S]*risk-rubric\.md/;
+  const blocking = /Must-Fix[^。]*(?:阻断|登记\s*`?blocked)/;
   for (const rule of [
     /implementer.*实施前.*质量评审者评审时/,
     /forge instance show engineering <repo> --json[\s\S]*默认范围用 default/,
     /无命令环境[\s\S]*default-engineering-standards/,
-    assessment,
-    blocking,
-    /直接偏离.*无需.*decide.*amend/,
-    /非阻断建议或 Cheap-Fix.*不登记 blocked.*不计(?:入)?熔断/,
+    /不变量必须满足/,
+    /(?:偏离|调整)[^。]*无需[^。]*decide[^。]*amend/,
+    /非阻断建议[^。]*Cheap-Fix[^。]*不登记 blocked[^。]*不计(?:入)?熔断/,
     /关闭的?偏好不作为(?:审查|评审)规则/,
   ])
     expect(guidance).toMatch(rule);
   // Missing either decision criterion in the book must fail even when the role template is intact.
-  const statement = guidance.match(assessment)![0];
-  expect(guidance.replace(statement, statement.replace("信任边界", ""))).not.toMatch(assessment);
-  expect(guidance.replace(blocking, "Must-Fix")).not.toMatch(blocking);
+  expect(risk).toMatch(assessment);
+  expect(risk).toMatch(blocking);
+  const alternative = "按 risk-rubric.md 判定实际入口出现的频率、信任边界与实际损失。Must-Fix 必须阻断。";
+  expect(alternative).toMatch(assessment);
+  expect(alternative).toMatch(blocking);
+  expect(alternative.replace("信任边界", "")).not.toMatch(assessment);
+  expect(alternative.replace("实际损失", "")).not.toMatch(assessment);
+  expect(alternative.replace("必须阻断", "可继续")).not.toMatch(blocking);
   const qualityRole = readFileSync(join(kit, "core/.codex/agents/reviewer-quality.toml"), "utf8");
   expect(qualityRole).toMatch(/不变量必须满足.*risk-rubric.*信任边界.*损失.*Must-Fix 须阻断/);
 });

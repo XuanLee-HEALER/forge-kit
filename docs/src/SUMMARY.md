@@ -17,20 +17,22 @@
 
 - [4. 任务账本与不可变证据](02-workflow/ledger-and-evidence.md)
 - [5. 规格对齐、独立派生与冻结](02-workflow/spec-and-freeze.md)
-- [6. 阶段签收、父子协作与长程记忆](02-workflow/phases-subtasks-memory.md)
+- [6. 阶段检查点、父子协作与长程记忆](02-workflow/phases-subtasks-memory.md)
 - [7. 固定版本评审与交付前安全核对](02-workflow/review-and-security.md)
-- [8. 因果验证与隔离执行](02-workflow/causal-verification.md)
-- [9. 受控交付与物理护栏](02-workflow/delivery-and-guard.md)
+- [8. 分片评审与 Review Controller](02-workflow/partitioned-review.md)
+- [9. 因果验证与隔离执行](02-workflow/causal-verification.md)
+- [10. 验收体系与增量验收](02-workflow/incremental-acceptance.md)
+- [11. 受控交付与物理护栏](02-workflow/delivery-and-guard.md)
 
 # 三、工作台与人类控制面
 
-- [10. 工作台配置、扩展与按需活地图](03-control-plane/workbench-and-config.md)
-- [11. Observatory 四层观测台与成本归因](03-control-plane/observatory.md)
-- [12. Rex 原生终端协作](03-control-plane/rex.md)
+- [12. 工作台配置、扩展与按需活地图](03-control-plane/workbench-and-config.md)
+- [13. Observatory 四层观测台与成本归因](03-control-plane/observatory.md)
+- [14. Rex 原生终端协作](03-control-plane/rex.md)
 
 # 四、总结与未来展望
 
-- [13. 总结与未来展望：走向需求端与运维端](04-vision/roadmap-and-closing.md)
+- [15. 总结与未来展望：走向需求端与运维端](04-vision/roadmap-and-closing.md)
 
 ---
 

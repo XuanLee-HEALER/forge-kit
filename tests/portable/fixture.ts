@@ -61,6 +61,16 @@ export function portableFixture(s: Sandbox) {
         !/(?:^|\/)(node_modules|dist|docs\/book|docs\/\.book-output\.json)(?:\/|$)/.test(path),
     });
   }
+  // Both repository-only paths must exist before the actual package step.
+  for (const [path, marker] of [
+    ["dev-skills/book-writing/SKILL.md", "development source sentinel"],
+    [".agents/skills/book-writing/SKILL.md", "development projection sentinel"],
+  ]) {
+    const file = join(source, path);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, marker);
+    expect(readFileSync(file, "utf8")).toBe(marker);
+  }
   symlinkSync(join(kit, "node_modules"), join(source, "node_modules"));
   s.ok(["git", "init", "-q"], source);
   s.ok(

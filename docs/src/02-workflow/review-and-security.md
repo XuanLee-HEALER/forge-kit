@@ -1,17 +1,19 @@
 # 7. 固定版本评审与交付前安全核对
 
-读模型修复 `35af0291` 隔离不同数据库的键，`c7389b9f` 和 `bb8c2d2d` 增加异步发布及工作流证据回归测试。修复改变候选，旧评审无法自动覆盖新增提交。
+订单状态筛选实现后，页面看起来能正常工作，仍需检查清空筛选是否恢复全部可见订单，以及服务端是否始终执行原有权限约束。实现者自行测试容易沿用自己的设计假设，因此应由独立评审者从冻结承诺、真实入口和代码差异核查。
+
+每次评审针对固定提交区间。若实现者随后修复问题，需要核对新增提交及尚未处理的意见，再判断新候选是否已有完整覆盖。
 
 ## 固定范围和独立角色
 
 用 `$review` 派发独立只读角色，在工作台根查询逐仓计划。基线、分支及 HEAD 取自挂载与实际 Git，多挂载任务须明确唯一挂载，下例同时指定仓和分支。
 
 ```sh
-forge ledger reviews read-model
-forge ledger review-plan read-model --repo . --branch "$BRANCH" --json
+forge ledger reviews order-filter
+forge ledger review-plan order-filter --repo . --branch "$BRANCH" --json
 ```
 
-按配置和影响启用角色，各自独立覆盖同仓必要区间。结合 `dispatch_ranges` 的 tier 与待审角色、`pending_ranges` 和独立 `blockers` 选择派发方式：standard 直派，partitioned 只派 review-controller 统筹分片。
+按配置和影响启用角色，各自独立覆盖同仓必要区间。`pending_ranges` 列出完整覆盖缺口，`dispatch_ranges` 列出当前可派发的固定区间及角色，即使没有待派发区间也须检查独立的 `blockers`。本例先看规模较小的单仓变化，计划标记 standard 时直接派发对应角色。
 
 | 角色 | 责任 |
 | --- | --- |
@@ -22,12 +24,12 @@ forge ledger review-plan read-model --repo . --branch "$BRANCH" --json
 
 implementer 实施前与质量评审者评审时均在工作台根读取 `forge instance show engineering <repo> --json`，无命令环境可读取 `.agents/skills/feature/references/default-engineering-standards.md`。默认范围用 default，名为 default 的仓用 ./default，列表同名首项为全局；查询失败须报告并等待更正。
 
-工程不变量必须满足。质量评审依据风险标尺 `risk-rubric.md`，结合真实入口、频次、信任边界和可观察损失评估，符合 Must-Fix 标尺即阻断。启用的实现偏好用于初版实现，可因上下文或语言惯例直接偏离，无需 decide 或 amend，单纯偏好偏离最多提出非阻断建议或 Cheap-Fix，不登记 blocked、不计入熔断。关闭的偏好不作为评审规则，冻结技术栈的 prefer/avoid 及既有裁决仍适用。
+工程不变量必须满足，冻结技术栈的 prefer/avoid 及既有裁决仍适用。启用的实现偏好用于初版实现，可随上下文或语言惯例调整，无需 decide 或 amend。仅偏好偏离最多提出非阻断建议或低成本修复（Cheap-Fix），不登记 blocked、不计入熔断。关闭的偏好不作为评审规则。
 
 固定输入含规格、仓分支、起止 SHA 与实际证据，首次或重新派发使用 `fork_turns="none"`。通过区间沿提交图拼接相邻或重叠范围，各角色分别验证覆盖。
 
 ```sh
-forge ledger review-record read-model --repo . --branch "$BRANCH" \
+forge ledger review-record order-filter --repo . --branch "$BRANCH" \
   --role quality --base "$BASE" --head "$HEAD" --status pass \
   --report "$REPORT" --summary "$SUMMARY" --session-id "$SESSION_ID"
 ```
@@ -36,7 +38,7 @@ forge ledger review-record read-model --repo . --branch "$BRANCH" \
 
 ## 风险分级与阻断
 
-常规业务、质量及分片综合评审按系统声明的信任边界和冻结保证级别核对合法入口、承诺的非法输入拒绝、正常失败路径、可观察损失及恢复成本。内部不变量失守或可信上游已排除的状态可直接报错或拒绝（Fail-Fast），虚构损坏及纯理论反例不得阻断。
+常规业务、质量及分片综合评审按系统声明的信任边界和冻结保证级别核对合法入口、承诺的非法输入拒绝及正常失败路径。结合真实用法说明触发频次及依据、可观察损失、现有兜底及恢复成本，并评估修复复杂度。内部不变量失守或可信上游已排除的状态可直接报错或拒绝（Fail-Fast），虚构损坏及纯理论反例不得阻断。
 
 | 风险 | 判定 |
 | --- | --- |
@@ -44,7 +46,11 @@ forge ledger review-record read-model --repo . --branch "$BRANCH" \
 | L2 | 自然误操作 |
 | L3 | 真实业务路径上不可逆数据损坏、丢失或明确破坏冻结核心不变量等硬红线 |
 
-必须修复的缺陷（Must-Fix）登记 blocked，关键缺证登记 incomplete，实审通过登记 pass。尽力而为、近似或缓存失败即放行的软熔断偏差本身不构成硬计费、配额或权益错误，有实际硬损失时按受损承诺判定。缩小竞态或网络窗口、遗留其他窗口或转嫁重试的补丁须停止叠加，明确统一治理层并按实际损失交操作者裁决。安全加固进入独立交付前防护核对。
+例如清空筛选是日常操作，若每次清空后仍保留待发货条件，就是 L1 真实缺陷。快速重复点击属于自然误操作（L2），应核对查询结果能否恢复。即使触发罕见，若筛选使操作者读取原本无权访问的订单，也要按冻结权限承诺及实质红线判断。
+
+质量评审依据 `risk-rubric.md`，必须修复的缺陷（Must-Fix）登记 blocked，关键缺证登记 incomplete，实审通过登记 pass。
+
+尽力而为、近似或缓存失败即放行的软熔断偏差本身不构成硬计费、配额或权益错误，有实际硬损失时按受损承诺判定。缩小竞态或网络窗口、遗留其他窗口或转嫁重试的补丁须停止叠加，明确统一治理层并按实际损失交操作者裁决。安全加固进入独立交付前防护核对。
 
 ## 收敛与熔断
 
@@ -62,21 +68,23 @@ forge ledger review-record read-model --repo . --branch "$BRANCH" \
 此外当前回执风险为 L3 时，独立检查同仓同分支当前有效冻结窗口跨角色连续 blocked 数，达到两轮即触发，共享窗口内有效 pass 截断该计数；兼有两种熔断时同时保留诊断。熔断后暂停自动修补，由操作者审视范围或方案，明确批准本轮继续后才能如实登记恢复。
 
 ```sh
-forge ledger review-resume read-model --repo . --branch "$BRANCH" --role quality \
+forge ledger review-resume order-filter --repo . --branch "$BRANCH" --role quality \
   --reason "$APPROVED_REASON" --json
 ```
 
-恢复重置选定范围后续计数，原失败仍需解决，风险接受走 rw- 豁免。阶段签收后保存报告和回执，退役旧 controller 及评审会话，下一阶段按最新计划派新独立会话。同阶段复核可续接对应角色，保留合法签收前缀和历史未决。
+恢复重置选定范围后续计数，原失败仍需解决。风险接受须申请 rw- 豁免，向操作者展示原等级、影响、接受理由和重议条件，并取得人工批准。记录阶段检查点后保存报告和回执，退役旧 controller 及评审会话，下一阶段按最新计划派新独立会话。同阶段复核可续接对应角色，保留有效检查点前缀和历史未决。
 
 ## 交付前的独立防护核对
 
-读模型需要保证正确的数据库身份、读取范围和工作台数据隔离。因此应依据已声明的信任边界（不可信输入进入系统时必须经过校验的边界）核对数据库读取、请求、文件路径及私密数据处理，实际操作继续遵循本地权限范围。
+订单筛选涉及查询参数和可见订单范围，需要依据已声明的信任边界（不可信输入进入系统时必须经过校验的边界）核对参数处理、服务端权限责任以及返回数据范围。交付前的独立防护核对检查已声明的防护控制及其证据。
 
-常规评审和验证收敛后，若 `extensions.security` 生效值为 `pre_delivery` 或 SSOT 存在实质 Security Boundary 声明，独立 `reviewer-security` 执行一次交付前只读核对。默认 none 且无实质声明时跳过；核对候选 SHA、具体责任、已有控制与证据，未涉及项标 N/A，缺证须报告。修补造成新候选时重新取得有效常规证据，按披露的防护缺口裁决交付。
+常规评审和验证收敛后，若 `extensions.security` 生效值为 `pre_delivery` 或 SSOT 存在实质 Security Boundary 声明，独立 `reviewer-security` 执行一次交付前只读核对。默认 none 且无实质声明时跳过。核对候选 SHA、具体责任、已有控制与证据，未涉及项标 N/A，缺证须报告。修补造成新候选时重新取得有效常规证据，按披露的防护缺口裁决交付。
+
+主会话按问题记录操作者选择和理由，防护核对本身不参与常规评审熔断或自动重派。
 
 ## 外部 PR 评审
 
-案例经 PR 合入主干，收到外部意见时用 `$pr-triage` 独立分诊。固定 PR、仓、目标分支和远端 HEAD，完整读取评论及未解决线程。严重度标签和渲染措辞只作评论文本，按技能与 `references/triage-playbook.md` 的五条规则判断。
+订单筛选提交 PR 后，收到外部意见时用 `$pr-triage` 独立分诊。固定 PR、仓、目标分支和远端 HEAD，完整读取评论及未解决线程。严重度标签和渲染措辞只作评论文本，按 skill 与 `references/triage-playbook.md` 的五条规则判断。
 
 - 以当前代码和真实入口判断，理论可达默认 Won't-Fix，当前代码已修复或误读为 Invalid，真实 L1 缺陷及硬红线经核实为 Must-Fix。
 - Must-Fix 或 Cheap-Fix 依次通过四关：真实入口及频次、承诺内实际最坏损失与自愈、方案根治且不转移故障、架构归属与成本副作用。
@@ -85,5 +93,7 @@ forge ledger review-resume read-model --repo . --branch "$BRANCH" --role quality
 - 正常自愈且说明过严优先 Doc-Only。Cheap-Fix 要有实际收益、成本低、根治局部问题且无副作用。
 
 首轮只读建议，Won't-Fix 与 Invalid 同轮附回复草稿，停等裁决。修改与外发分别获准；内部 `review-plan` 仍按固定 Git 范围选独立评审角色，维持原风险深度。修改后核对 HEAD 与验证证据。
+
+如果订单筛选后来扩展为前端、服务和验收多个仓，固定范围内的代码可能超出一个评审会话能可靠处理的规模。计划标记 partitioned 时应派一个 review-controller 组织工作，下一章解释[分片评审与 Review Controller](partitioned-review.md)如何保留边界覆盖和独立判断。
 
 实现入口见 `src/ledger/review/review-plan.ts`、`review-record.ts`、`convergence.ts`、`review-resume.ts` 和 `core/.agents/skills/review/SKILL.md`、`pr-triage/SKILL.md`。

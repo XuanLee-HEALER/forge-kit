@@ -95,6 +95,25 @@ test(
 const isolatedDispatch =
   /^首次或重新派发 `scanner`、`analyst`、`implementer`、`executor`、`reviewer`、`review-controller`、`reviewer-\*` 时，`spawn_agent` 一律显式设置 `fork_turns="none"`。用 `followup_task` 或 `send_message` 续接同一代理的既有任务。$/m;
 
+const delegateRoles = [
+  "scanner",
+  "analyst",
+  "implementer",
+  "executor",
+  "reviewer",
+  "review-controller",
+  "reviewer-*",
+];
+const bookDispatch = /(?:首次或重新派发|首次及重新派发)[^。]*上表角色[^。]*显式设置 `fork_turns="none"`/;
+const bookContinuation = /(?:续接|继续)[^。]*同一代理[^。]*既有任务[^。]*`followup_task` 或 `send_message`/;
+
+function expectBookDispatch(design: string) {
+  for (const role of delegateRoles) expect(design).toContain("| `" + role + "` |");
+  expect(design).toMatch(/`spawn_agent`[^。]*`fork_turns="none"`[^。]*阻止[^。]*继承父会话/);
+  expect(design).toMatch(bookDispatch);
+  expect(design).toMatch(bookContinuation);
+}
+
 test(
   "D01 synced guidance isolates every new dispatch and stays within the rendered budget",
   () =>
@@ -118,8 +137,7 @@ test(
         }
       }
       const design = readFileSync(join(kit, "docs/src/01-foundations/git-and-codex.md"), "utf8");
-      // A prose paragraph can introduce the same contract before the independent-dispatch sentence.
-      expect(design).toMatch(new RegExp(isolatedDispatch.source.slice(1, -1)));
+      expectBookDispatch(design);
     }),
   30_000,
 );
@@ -138,4 +156,29 @@ test("D02 the distribution assertion rejects inherited context and dispatch disg
   ]) {
     expect(legacy).not.toMatch(isolatedDispatch);
   }
+});
+
+test("D03 Book role table and dispatch guidance preserve isolated dispatch and same-agent continuation", () => {
+  const equivalent = [
+    "| `scanner` |",
+    "| `analyst` |",
+    "| `implementer` |",
+    "| `executor` |",
+    "| `reviewer` |",
+    "| `review-controller` |",
+    "| `reviewer-*` |",
+    '`spawn_agent` 使用 `fork_turns="none"` 阻止新会话继承父会话。',
+    '首次及重新派发上表角色均须显式设置 `fork_turns="none"`。',
+    "继续同一代理的既有任务时，使用 `followup_task` 或 `send_message`。",
+  ].join("\n");
+  expectBookDispatch(equivalent);
+  for (const invalid of [
+    equivalent.replace("首次及重新派发", "首次派发"),
+    equivalent.replace("显式设置", "无需设置"),
+  ])
+    expect(invalid).not.toMatch(bookDispatch);
+  expect(equivalent.replace("同一代理", "新的代理")).not.toMatch(bookContinuation);
+  expect(equivalent.replace("| `review-controller` |", "| `unknown` |")).not.toContain(
+    "| `review-controller` |",
+  );
 });

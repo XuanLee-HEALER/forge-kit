@@ -1,10 +1,10 @@
-# 12. Rex 原生终端协作
+# 14. Rex 原生终端协作
 
-并行 Codex 会话需要明确待决问题及审批归属。[Rex](https://www.superlogical.com/rex) 的 macOS 原生界面呈现问答、任务导航、人工审批和会话通知。普通终端及 CI 仍可使用同一 CLI 和批准流程，Rex 集成可选。
+当多个 Codex 会话分别实现订单筛选、复核权限和执行验证时，操作者需要知道问题由哪个会话发起，以及批准会落到哪项任务。[Rex](https://www.superlogical.com/rex) 的 macOS 原生界面呈现问答、任务导航、人工审批和会话通知。普通终端及 CI 仍可使用同一 CLI 和批准流程，Rex 集成可选。
 
 ## 安装与能力检查
 
-在 Rex 终端进入已初始化的工作台并安装集成。Custom UI 接口要求 API revision ≥ 17；实际客户端能力仍须探测。
+在 Rex 终端进入已初始化的工作台并安装集成。Custom UI 接口要求 API revision 至少为 17，实际客户端能力由状态探测确认。
 
 ```sh
 forge rex install
@@ -17,6 +17,8 @@ forge doctor --json
 `forge rex status --json` 和 Doctor 报告环境、CLI、API revision、Custom UI、安装配置及问答能力。磁盘检查默认使用 `~/.config/rex/`，自定义目录应结合安装结果的 `managed` 字段和 Rex 实际加载的配置核实。缺少 Rex 不导致 Doctor 失败，用 `forge rex uninstall` 可移除原生集成的受管 Lua 内容，保留用户其他配置。
 
 ## 普通问答
+
+例如 Agent 需要确认订单筛选的验收环境，可以直接在发起任务的终端询问操作者。回答将返回发起命令，供该会话继续确定规格或执行方案。
 
 `forge ask` 用于选择验证环境、澄清范围等普通决策，支持单选、多选、自填、文本输入及多题向导。Agent 在 `ask_attemptable: true` 时优先尝试原生问答；`ask_available: true` 表示确认客户端可用，Rex Guard 据此引导 `request_user_input` 和 `request_user_input_async` 使用 `forge ask`。
 
@@ -51,6 +53,8 @@ Action 面板依据工作台及发起窗格定位。Agent 发起 `forge ask`，�
 
 ## 人工批准与恢复
 
+确认订单筛选规格或批准交付时，操作者需要核对候选范围，再向有权主会话提交正式批准。Rex 将该任务的待批准事项映射到终端面板，并保留原流程要求的人工见证。
+
 `forge rex pending --json` 列出工作台待批准项和允许撤销项，使用 `--session <session-id>` 可按实际主会话核实交付和关联授权资格。选择条目后面板展示目标、摘要、版本、范围、风险、影响及时效供人工确认。远端证据不可用或核查超时时可能返回 `unverified`，此时应核实具体候选并在网络恢复后重新查询；缺少该字段也不能作为所有远端核查已完成的证明。
 
 ```mermaid
@@ -76,9 +80,13 @@ flowchart TD
 
 ## 通知与跨窗格隔离
 
+多个会话同时工作时，通知应送到实际发起命令的窗格。问答与审批还须分别核实消息接收方和正式批准的目标。
+
+> 终端使用 TTY 字符设备连接前台程序，多个窗格可以各自拥有不同的 TTY。共享 Codex daemon 则可能代表多个窗格处理请求，仅凭 daemon 的环境变量无法证明发起者。OSC（Operating System Command）是一类终端控制序列，可向终端传递程序状态。ForgeKit 依据进程身份、设备和会话绑定验证路由，无法确定唯一目标时放弃原生投递。
+
 等待普通问答时通知为 `question`，需要人工批准时为 `permission`。客户端按设置显示 Dock 角标、声音及 Tab 提示，如审批红点。评审必须成功记录且触发熔断，才通知 `blocked:permission` 并等待人工批准；普通 blocked 评审不触发此通知，成功记录 pass 或经人工批准的 `review-resume` 后恢复 working 状态。
 
-Codex 0.180+ 的共享 `app-server-daemon` 可被多个窗格共用，其继承环境 (`REX_BLOCK`、`REX_SESSION` 等) 可能属于最初启动该进程的窗格。通知路由因此核实真实进程归属；非 Rex 环境及 CI 跳过 OSC 通知。Forge 通过 OSC 终端控制序列发送程序状态。
+Codex 的共享 `app-server-daemon` 可被多个窗格共用，其继承环境 (`REX_BLOCK`、`REX_SESSION` 等) 可能属于最初启动该进程的窗格。Forge 因此核实真实进程归属，并通过 OSC 发送状态；非 Rex 环境及 CI 跳过此通知。
 
 ```mermaid
 flowchart TD
@@ -100,6 +108,8 @@ FORGE_REX_ASK=off codex --no-daemon
 ```
 
 ## 自动命名与三层消歧
+
+操作者可以通过会话编号快速定位任务所在窗格。自动命名需要验证窗格的实际前台程序及其会话归属，避免把正在处理另一任务的终端改名。
 
 根 Codex 的 SessionStart Hook 为会话分配 `<workbench-slug>-<MMDD>-<NN>` 编号，恢复或上下文压缩时复用原编号。Rex 环境中尽力重命名发起 pane（窗格），仅在能确认 window 中只有一个 pane 时同时改名。登记文件位于 `$XDG_DATA_HOME/forge-kit/sessions.jsonl`，未设置时为 `~/.local/share/forge-kit/sessions.jsonl`，改名失败不阻止会话启动。
 

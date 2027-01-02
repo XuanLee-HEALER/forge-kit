@@ -6,7 +6,7 @@
 
 开发取舍影响用户行为、成本与风险。操作者决定可观察承诺、风险和授权终点，AI 调查代码、比较方案并实施验证。
 
-“让任务界面更快”缺少成功条件。操作者须与 AI 明确目标请求、允许的数据延迟及必须准确的证据。`$grill` 帮助澄清并输出 SSOT，即技术和测试规格共同依据的承诺。
+以订单查询增加状态筛选为例，操作者须与 AI 明确默认显示全部可见订单、选中待发货只显示可见的待发货订单、清空筛选恢复全部可见订单。这样才有可以直接验收的行为。`$grill` 帮助澄清并输出 SSOT，即技术和测试规格共同依据的承诺。
 
 ## 先确定承诺，再允许实施
 
@@ -28,6 +28,6 @@
 
 交付前核对目标门槛，涉及外部状态变更时，操作者按策略授权。工具执行并记录目标回执后，才能结账。各环节见[完整开发流程](../02-workflow/ledger-and-evidence.md)。
 
-这些机制源于开发内外环分离、测试左移及独立审验。参阅 [Google 的 Test Sizes](https://testing.googleblog.com/2010/12/test-sizes.html) 及 [Microsoft 的测试左移说明](https://learn.microsoft.com/en-us/devops/develop/shift-left-make-testing-fast-reliable) 理解检查成本与真实环境反馈的取舍。
+这些安排结合了开发内外环分离、测试左移及独立审验的工程思想。参阅 [Google 的 Test Sizes](https://testing.googleblog.com/2010/12/test-sizes.html) 及 [Microsoft 的测试左移说明](https://learn.microsoft.com/en-us/devops/develop/shift-left-make-testing-fast-reliable) 理解检查成本与真实环境反馈的取舍。
 
 源码与受管规则路标：`core/AGENTS.md`、`core/.agents/skills/grill/SKILL.md`、`feature/SKILL.md`、`review/SKILL.md`、`verify/SKILL.md`、`ship/SKILL.md`。

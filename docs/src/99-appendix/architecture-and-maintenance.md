@@ -1,6 +1,6 @@
 # 附录 B：源码架构、模块边界与自举维护
 
-账本持久化任务事实，验证器执行与取证，Observatory 读取和投影，审计归因与归档。四域共享配置和底层能力，各自管理资源生命周期。
+维护 ForgeKit 时，首先需要判断一项改动究竟影响任务事实、执行取证、界面读取还是审计归档。账本、验证器、Observatory 和审计是四个主要领域，各自拥有对应的状态和资源生命周期。它们共享工作台配置和底层能力，源码布局与结构检查维护依赖方向。
 
 ## 源码四域拓扑
 
@@ -37,9 +37,9 @@ CLI 入口在 `src/bin/cli.ts`，命令注册位于 `src/cli/`。工作台定位
 
 底层 Git 操作归 `src/git/`，路径、文件和摘要等公共能力归 `src/shared/`，Shell 解析归 `src/command-analysis/`。验证声明及证据适用性契约位于 `src/verification-contracts/`，执行输入的见证及进程操作位于 `src/verification-runtime/`。预演和执行共用 `src/verify/execution/verification-preparation.ts` 中的只读准备逻辑。
 
-浏览器源码在 `ui/`，用 React 19、Tailwind CSS 4 和 Base UI 构建交互。从 `ui/src/main.tsx` 和 `ui/API.md` 定位请求及契约，公共类型入口为 `ui/src/contracts.ts`。服务端 `src/ui/read-model/` 调度投影，`src/ui/projections/ledger-reader.ts` 在只读同步事务中查账本。
+浏览器源码在 `ui/`，用 React、Tailwind CSS 和 Base UI 构建交互。从 `ui/src/main.tsx` 和 `ui/API.md` 定位请求及契约，公共类型入口为 `ui/src/contracts.ts`。服务端 `src/ui/read-model/` 调度投影，`src/ui/projections/ledger-reader.ts` 在只读同步事务中查账本。
 
-## 六条静态依赖红线
+## 六条静态依赖规则
 
 规则由 `scripts/check-structure.ts` 维护，以下路径均相对 `src/`。按解析文件检查直接依赖，无豁免名单。
 
@@ -54,13 +54,13 @@ CLI 入口在 `src/bin/cli.ts`，命令注册位于 `src/cli/`。工作台定位
 
 CLI 可接入 UI 管理命令，UI 投影可以调用账本门面和只读查询。核心业务表的 SQL 归账本领域，结构检查在 `src/ledger/` 外拒绝可识别的直接 `.db.query()`、`.db.prepare()`、`.db.run()`、`.db.exec()` 调用，包括静态字符串下标、可选链和括号形式。
 
-检查器解析静态导入、重导出、类型引用及字面量动态导入和 require，并通过深度优先遍历检查文件级循环。六条红线检查直接边，无法覆盖计算路径或未解析引用。SQL 检查同样依赖静态语法，运行时仍须遵守接口。布局检查拒绝 `src/` 根直属文件和符号链接（除 `.DS_Store`）以及 `tests/` 根直属的 `.test.ts` 文件和同名符号链接。
+检查器解析静态导入、重导出、类型引用及字面量动态导入和 require，并通过深度优先遍历检查文件级循环。六条规则检查直接边，无法覆盖计算路径或未解析引用。SQL 检查同样依赖静态语法，运行时仍须遵守接口。布局检查拒绝 `src/` 根直属文件和符号链接（除 `.DS_Store`）以及 `tests/` 根直属的 `.test.ts` 文件和同名符号链接。
 
 `bun scripts/check-structure.ts` 可单独运行结构检查，完整 `just check` 还包括 TypeScript、Biome 与版本一致性检查。允许方向、规则诊断及循环的夹具见 `tests/workbench/structure-check.test.ts`。
 
 ## 本地开发入口
 
-macOS 源码 checkout 需 Git、Bun >= 1.4.4、just 和 Codex，完整构建还需 mdBook 及 mdbook-mermaid。根包使用严格模式 TypeScript、ES modules 与锁定依赖。
+macOS 源码 checkout 需 Git、满足项目依赖要求的 Bun、just 和 Codex，完整构建还需 mdBook 及 mdbook-mermaid。根包使用严格模式 TypeScript、ES modules 与锁定依赖。
 
 ```sh
 just setup
@@ -87,7 +87,7 @@ just build
 
 ## 自举维护
 
-同一 checkout 可能既是 ForgeKit 源码也是开发工作台。通用约定和技能改在 `core/`，新实例初始化模板放在 `templates/`，实例保留其私有 `AGENTS.local.md` 和 `.workbench/workbench.yaml`。例行同步按安装计划更新受管副本，源码同步在临时目录执行 CLI-only 构建。
+同一 checkout 可能既是 ForgeKit 源码也是开发工作台。通用约定和 skill改在 `core/`，新实例初始化模板放在 `templates/`，实例保留其私有 `AGENTS.local.md` 和 `.workbench/workbench.yaml`。本仓独立研发使用的 skill 存于 `dev-skills/`，通过 `just sync-dev-skills` 投影到本地 `.agents/skills/`；它们独立于工作台同步及便携发行包。例行同步按安装计划更新受管副本，源码同步在临时目录执行 CLI-only 构建。
 
 初始化和同步应在隔离目录验证。将下方路径换为独立空目录。
 
@@ -98,11 +98,13 @@ workspace=/path/to/workspace
 "$workspace/.workbench/bin/forge" --help
 ```
 
-同步后核对安装锁和实际生效的 Skill 与 reference。工作台、repo card 与配置来源见[工作台配置](../03-control-plane/workbench-and-config.md)。
+同步后核对安装锁和实际生效的 skill 与 reference。工作台、repo card 与配置来源见[工作台配置](../03-control-plane/workbench-and-config.md)。
 
 小范围改动执行定向或受影响自测，稳定候选按账本配置验证。涉及真实外部协议时按[规格与冻结](../02-workflow/spec-and-freeze.md)中的 Live Contract First 取得授权范围内可核实事实；测试记录应区分 mock 行为与真实协议响应。
 
 ## 受影响测试
+
+日常维护时，单个文档或模块的小改动通常只影响部分测试。测试选择器依据源码依赖和隐式运行关系缩小范围，并在无法可靠判断时要求全量测试。
 
 `bun run test:affected` 从变更路径逆向追踪静态导入，并补入子进程、CLI、书源等隐式依赖的映射。相关规则位于 `scripts/test-affected.ts` 和 `scripts/test-affected-domains.ts`，结果由 `test:all` 调度。跨目录变更取并集，可信零命中报告 `0 affected test files` 并退出 0。
 
@@ -118,6 +120,8 @@ just test-affected --base "$BASE" --head "$HEAD"
 任务级完整验证按实例策略选择阶段，可能继承有效阶段回执或跳过不适用阶段。选择器提供计划，实际范围须核对调度结果及回执。参见[因果验证](../02-workflow/causal-verification.md)。
 
 ## 测试编排与信号清理
+
+测试套件包含大量可并行运行的测试，也有依赖时序及独占资源的用例。调度器分别组织这两类作业，并负责中断时清理临时环境。
 
 ```sh
 bun run test:all tests/verify/test-suite-phases.test.ts tests/ui/sse-updates.test.ts
@@ -140,7 +144,7 @@ flowchart TD
 
 两阶段均结束且无中断或信号终止时，若有 1 至 3 个去重后的失败文件，逐个独占重跑一次。`FORGE_TEST_FLAKY_RETRIES=0` 禁用该行为，最终 JSON 中 `flaky_recovered` 记录恢复的文件。中断退出语义为 SIGINT 130、SIGTERM 143；相关调度及清理位于 `scripts/test-all.ts` 和 `test-suite-scheduling.ts`。
 
-实时用例应等待实际观测条件。SSE 夹具对连接及帧等待分别设置截止时间，默认各 8 秒；超时列出已采集主题。Chrome 测试用 `FORGE_BROWSER_EXECUTABLE` 指定可执行文件，保留路径引用，并确保临时服务在成功或失败后结束。
+实时用例应等待实际观测条件。SSE 夹具对连接及帧等待分别设置截止时间，超时列出已采集主题。Chrome 测试用 `FORGE_BROWSER_EXECUTABLE` 指定可执行文件，保留路径引用，并确保临时服务在成功或失败后结束。
 
 ## 固定历史夹具
 

@@ -9,6 +9,10 @@ default:
 setup:
     bun install --frozen-lockfile
 
+# Copy repository development skills into local discovery.
+sync-dev-skills:
+    bun scripts/sync-dev-skills.ts
+
 # Run type, lint, structure, and version checks.
 check:
     bun run check

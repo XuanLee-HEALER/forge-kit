@@ -99,9 +99,10 @@ test("D01 public verification contract and documentation expose the selection pr
     const instance = read("docs/src/03-control-plane/workbench-and-config.md");
     const engine = read("docs/src/02-workflow/causal-verification.md");
     const operations = read("docs/src/99-appendix/architecture-and-maintenance.md");
+    const acceptance = read("docs/src/02-workflow/incremental-acceptance.md");
     for (const [name, body] of [
       ["CLI contract", contract],
-      ["engine guide", engine],
+      ["verification chapters", engine + "\n" + acceptance],
     ]) {
       for (const term of [
         "when_globs",
@@ -113,21 +114,23 @@ test("D01 public verification contract and documentation expose the selection pr
         "policy_sha256",
       ])
         expect(body, name).toContain(term);
-      expect(body, name).toMatch(
-        name === "engine guide" ? /预演不创建检出.*不执行准备或测试.*不写通过回执/ : /read.only|只读/i,
-      );
+      expect(body, name).toMatch(/read.only|只读/i);
       expect(body, name).toMatch(/clean.up|remov|delet|清理/i);
     }
+    expect(engine).toMatch(
+      /预演[^。]*(?:只读[^。]*(?:无副作用|不产生副作用|不启动执行[^。]*(?:改写账本|写入账本))|(?:无副作用|不产生副作用)[^。]*只读)/,
+    );
     expect(instance).toContain("when_globs");
     expect(operations).toContain("test:affected");
     expect(operations).toContain("test:all");
-    const glossary = [instance, engine, operations, read(agents)].join("\n");
-    for (const term of ["Skill", "reference", "repo", "repo card", "checkout", "thread"]) {
+    const glossary = [instance, engine, acceptance, operations, read(agents)].join("\n");
+    for (const term of ["skill", "reference", "repo", "repo card", "checkout", "thread"]) {
       expect(glossary).toContain(term);
     }
     expect(glossary).toMatch(/任务规格|\.workbench\/specs\/<task-id>/);
     for (const [name, body] of [
       ["engine guide", engine],
+      ["acceptance guide", acceptance],
       ["operations guide", operations],
     ]) {
       expect(body, name).not.toMatch(shortPolling);

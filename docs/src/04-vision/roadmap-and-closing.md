@@ -1,6 +1,6 @@
-# 13. 总结与未来展望：走向需求端与运维端
+# 15. 总结与未来展望：走向需求端与运维端
 
-ForgeKit 已实现从承诺确认到开发交付的中段。Git 定位固定版本，Codex 会话分工，账本保留规格、评审、验证及交付证据。操作者用 CLI 和观测台核对交付条件。
+软件在交付后还会继续运行，新的用户需求与实际故障也会推动下一轮开发。ForgeKit 目前覆盖从承诺确认到开发交付的中段，Git 定位固定版本，Codex 会话分工，账本保留规格、评审、验证及交付证据。操作者用 CLI 和观测台核对交付条件。
 
 代码更新后，既有验收条件和测试回执可能已失效。依据承诺、版本、输入及实际结果判断，才能在长任务和跨仓协作中保持一致。
 
@@ -24,4 +24,4 @@ ForgeKit 已实现从承诺确认到开发交付的中段。Git 定位固定版�
 
 冻结、因果验证和交付回执为此提供基础。未来连接需求和运维时，仍由操作者确认承诺及授权，并按证据判断结果。
 
-受管技能与源码路标：`core/.agents/skills/grill/SKILL.md`、`bugfix/SKILL.md`、`feature/SKILL.md`、`src/rt/`、`src/guard/break-glass-cli.ts`。
+受管 skill与源码路标：`core/.agents/skills/grill/SKILL.md`、`bugfix/SKILL.md`、`feature/SKILL.md`、`src/rt/`、`src/guard/break-glass-cli.ts`。

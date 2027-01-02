@@ -1,13 +1,13 @@
-# 9. 受控交付与物理护栏
+# 11. 受控交付与物理护栏
 
-读模型实现与回归测试合入 `98fdd424`，证明提交进入主干。中间部署、批准会话和验证通过另需账本回执。用 `$ship` 按终点和实际授权交付。
+订单筛选完成评审和验收后，需要把已验证版本交到约定的目标。目标可能是本地候选、主干分支或实际部署环境，操作所需权限和回执也随之变化。ForgeKit 用 `$ship` 组织交付，以账本和具体环境证明目标是否真正到达。
 
 ## 交付终点及回执
 
 终点表达任务需要达到的实际环境。交付前逐仓核对候选、冻结、测试锁、评审、验证、适用的防护核对、未解决 blocker 与必需验收证据。
 
 ```sh
-forge ledger readiness read-model --json
+forge ledger readiness order-filter --json
 ```
 
 | 终点 | 需要的证明 |
@@ -20,22 +20,22 @@ forge ledger readiness read-model --json
 
 实例决定支持的终点、阶段和配置要求，子任务仅允许 local、push 或 fat。手工终验据实记录 pass/fail；若需 FAT 验收，按已获准的中间环境动作取证。
 
-PR 合并后用 `forge ledger pr-sync <task-id> --repo <repo> --branch <branch>` 查询平台、源分支及目标 HEAD，以本地图或平台接口证明候选在主干可达。配置允许推送时，`push-sync` 核对远端引用和候选，网络查询后复核挂载与版本。分支关系不符无法取得回执。
+如果本次订单筛选的终点是 PR，合并后用 `forge ledger pr-sync <task-id> --repo <repo> --branch <branch>` 查询平台、源分支及目标 HEAD，以本地图或平台接口证明候选在主干可达。配置允许推送时，`push-sync` 核对远端引用和候选，网络查询后复核挂载与版本。分支关系不符无法取得回执。
 
 多任务发布可先分别 `handoff`，任务成为 HANDED_OFF 并保留 PR、已验 HEAD、Ledger-Tip 等见证。按实际移交成员建发布批次，验证见证后进入获准 Runbook。成员变化须停止并复核。
 
-配置声明的部署阶段可用独立只读观察器核查动作 ID、终点、版本和完成状态。部署命令成功仍须核验实际目标，回执齐备才执行 `forge ledger close read-model`。
+配置声明的部署阶段可用独立只读观察器核查动作 ID、终点、版本和完成状态。部署命令成功仍须核验实际目标，回执齐备才执行 `forge ledger close order-filter`。
 
 ## Runbook 与快轨
 
-Runbook 是保存精确动作与人工批准的发版单，登记前确定 repo、资源、候选、内容摘要及有效期。用 `forge ledger runbook create --help` 查询参数；分波交付可重复 `--repo` 选择同一 OPEN 任务的多个仓，省略 repo 时共享操作检查全部挂载仓。
+Runbook 是保存精确动作与人工批准的发版单，登记前确定 repo、资源、候选、内容摘要及有效期。用 `forge ledger runbook create --help` 查询参数。分波交付可重复 `--repo` 选择同一 OPEN 任务的多个仓，省略 repo 时共享操作检查全部挂载仓。
 
-操作者在主会话单独发送 `批准 <rb-id>`，Hook 核对绑定与摘要后置单据为 APPROVED，并关联批准会话及时效（普通提示批准默认 30 分钟）。执行前复核数据，漂移即停。普通发版单完成适用动作后可 `forge ledger runbook complete <rb-id>`，各任务仍须补齐终点证明。
+操作者在主会话单独发送 `批准 <rb-id>`，Hook 核对绑定与摘要后置单据为 APPROVED，并关联批准会话及时效（普通提示批准默认 30 分钟）。执行前复核登记的动作和版本，发现漂移即停。普通发版单完成适用动作后可 `forge ledger runbook complete <rb-id>`，各任务仍须补齐终点证明。
 
 快轨是在实例启用时可随冻结预批准范围和终点的机制。它保存冻结轮、规格摘要、允许路径、基线、策略上限和时效，实际交付仍检查候选与精确动作。
 
 ```sh
-forge ledger fast-track prepare read-model --to pr --paths 'src/ui/**'
+forge ledger fast-track prepare order-filter --to pr --paths 'src/orders/**'
 ```
 
 上例适用于另获 PR 终点、快轨授权且实例支持时。操作者独立单行发送 `快轨批准 <ft-id>`，获批主会话用 `forge ship evaluate --envelope <ft-id>` 看计划，`forge ship run --envelope <ft-id>` 执行获准动作。
@@ -54,9 +54,11 @@ Guard 在受管工具调用前保护本地资源。Hooks 接入 Codex 生命周�
 | PostCompact | 压缩后恢复规则及记忆 |
 | UserPromptSubmit | 校验主会话整句人工批准 |
 
-Shell AST（抽象语法树）保留管道、条件分支、引号、重定向和嵌套命令关系，Guard 与账本采证共用解析器，各自解析命令。例如 `cd service && git status` 右侧使用切换后的目录，Guard 依据结构检查管道两端及重定向。账本采证只接受可明确归属的命令结构，二元命令链只接纳 `&&`，遇到管道不产生证据。
+> Shell AST（抽象语法树）将命令按语法结构表示，保留管道、条件分支、引号、重定向和嵌套命令关系。Guard 据此识别实际操作目标，账本采证也使用同一解析器判断命令归属。解析不确定时，受保护操作仍须按适用规则拒绝。
 
-Guard 检查受保护分支、子任务边界、账本写入、冻结文件和测试锁。生产库、Secret、 Kubernetes 原始 API（`--raw`）和端口转发（`port-forward`）等受独立策略约束；默认 Kubernetes 规则仍允许普通状态读取及权限探测（如 `kubectl auth can-i get secret/app -n prod`）。
+例如 `cd service && git status` 右侧使用切换后的目录，Guard 依据结构检查管道两端及重定向。账本采证只接受可明确归属的命令结构，二元命令链只接纳 `&&`，遇到管道不产生证据。
+
+Guard 检查受保护分支、子任务边界、账本写入、冻结文件和测试锁。生产库、Secret、Kubernetes 原始 API（`--raw`）和端口转发（`port-forward`）等受独立策略约束；默认 Kubernetes 规则仍允许普通状态读取及权限探测（如 `kubectl auth can-i get secret/app -n prod`）。
 
 命令解析失败、写入目标不确定、检查异常或耗尽预算时，根据适用保护拒绝操作。PostToolUse 无法确定可信结果或任务归属时缺少对应回执，应从正式入口核对，异常诊断位于 `.workbench/ledger/hook-errors.log`。
 
