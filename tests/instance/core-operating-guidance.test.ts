@@ -71,6 +71,10 @@ test("G01 installed operational and specification guidance matches the candidate
     const installedReviewer = reviewer(s.read(reviewerPath));
     expect(installedReviewer).toBe(reviewer(source(reviewerPath)));
 
+    const frameworkPath = ".agents/skills/review/references/spec-review-framework.md";
+    const framework = s.read(frameworkPath);
+    expect(framework).toBe(source(frameworkPath));
+    expect(installedReviewer).toContain(frameworkPath);
     const freezing = feature.split("2. **冻结。**")[1].split("3. **双轨实施。**")[0];
     const testSpecification = feature.split("## 测试规格的双向核对")[1];
     const designQuestions = [
@@ -79,64 +83,55 @@ test("G01 installed operational and specification guidance matches the candidate
       /领域存储[^？]*所有权[^？]*绕过公开领域接口直接查询数据库或访问内部状态？/,
     ];
     const assertDesign = (guidance: string) => {
-      expect(guidance).toMatch(/(?:编码前[^\n]*技术规格|技术规格[^\n]*编码前)[^\n]*三问/);
+      expect(guidance).toMatch(/(?:实际入口|真实入口)[^\n]*现有代码[^\n]*设计三问/);
       for (const question of designQuestions) expect(guidance).toMatch(question);
     };
-    for (const guidance of [freezing, installedReviewer]) {
+    for (const guidance of [freezing, framework]) {
       assertDesign(guidance);
       for (const question of designQuestions) {
         const mutant = guidance.replace(question, "");
         expect(() => assertDesign(mutant)).toThrow();
       }
-      expect(() => assertDesign(guidance.replace("编码前", ""))).toThrow();
+      expect(() => assertDesign(guidance.replace("三问", ""))).toThrow();
     }
 
     const assertLiveContract = (guidance: string) => {
       expect(guidance).toMatch(/外部 CLI、Daemon、OS、数据库或外部 API/);
       expect(guidance).toMatch(/授权内[^\n]*只读[^\n]*真机探测/);
       expect(guidance).toMatch(/非交互真机门禁/);
-      expect(guidance).toMatch(/(?:探测或实测[^\n]*|探测[^\n]*实测[^\n]*)缺口[^\n]*原因[^\n]*待核实契约/);
+      expect(guidance).toMatch(/(?:探测或实测|探测)[^\n]*缺口[^\n]*原因[^\n]*待核实契约/);
       expect(guidance).toMatch(/Mock 或编译结果不得充作真机通过证明/);
     };
-    for (const guidance of [freezing, installedReviewer, verify]) assertLiveContract(guidance);
+    for (const guidance of [freezing, framework, verify]) assertLiveContract(guidance);
     expect(freezing).toMatch(/确认 SSOT 并授权开工[^\n]*派生技术规格前[^\n]*最小只读真机探测/);
     expect(freezing).toMatch(/真实参数[^\n]*输出或载荷结构[^\n]*退出\/响应状态[^\n]*脱敏证据位置/);
     expect(freezing).toMatch(/禁止写业务状态、读取秘密或扩大权限/);
-    expect(freezing).toMatch(/共同读取适用的探测证据[^\n]*技术规格据实确定协议、输入输出与错误边界/);
+    expect(freezing).toMatch(/共同(?:脱敏)?探测事实[^\n]*技术规格据实确定协议、输入输出与错误边界/);
     expect(freezing).toMatch(/测试规格明确真实入口的非交互真机门禁、断言与证据/);
-    expect(installedReviewer).toMatch(
-      /技术规格核对[^\n]*探测事实[^\n]*真实参数[^\n]*输出或载荷[^\n]*退出\/响应状态[^\n]*协议方案一致性/,
+    expect(framework).toMatch(
+      /只读真机探测[^\n]*真实参数[^\n]*输出或载荷[^\n]*退出\/响应状态[^\n]*技术方案[^\n]*一致/,
     );
-    expect(installedReviewer).toMatch(/测试规格核对真实入口的非交互真机门禁、可判定断言及证据要求/);
+    expect(framework).toMatch(/公开入口非交互真机门禁、可判定断言及证据回执/);
     expect(verify).toMatch(
       /冻结技术规格的[^\n]*探测证据及测试规格的非交互真机门禁[^\n]*实际验证阶段[^\n]*真实入口、参数与输出或载荷结构/,
     );
     expect(verify).toMatch(/核对真机门禁的实测输出、退出\/响应状态和当前候选的脱敏证据位置/);
-    expect(review).toMatch(
-      /规格评审任务书[^\n]*只读真机探测[^\n]*证据[^\n]*真实参数[^\n]*输出或载荷结构[^\n]*退出\/响应状态/,
-    );
-    expect(review).toMatch(
-      /独立复核技术规格与真实契约一致[^\n]*测试规格明确非交互真机(?:验证)?门禁[^\n]*实际验证要求[^\n]*可判定断言/,
-    );
-    expect(review).toMatch(/无法探测或实测[^\n]*缺口[^\n]*Mock 或编译结果不得充作真机通过证明/);
-    expect(review).toMatch(/技术规格[^\n]*设计三问[^\n]*实际入口及代码/);
+    expect(review).toContain("references/spec-review-framework.md");
+    expect(review).toMatch(/编码前规格评审[^\n]*共同脱敏真机探测事实[^\n]*实际入口/);
 
     const combinationRules = [
       /状态机、账本、权限、计费等有状态核心及预演\/实跑、增量\/全量等双模式能力/,
-      /差分对拍或不变量\/状态序列属性测试/,
+      /差分对拍或(?:可重复的)?不变量\/状态序列属性测试/,
       /共同输入与状态[^\n]*可比较投影或不变量[^\n]*状态迁移与失败恢复[^\n]*关键组合边界/,
       /不适用时[^\n]*理由[^\n]*契约用例/,
     ];
     for (const rule of combinationRules) {
       expect(testSpecification).toMatch(rule);
-      expect(installedReviewer).toMatch(rule);
+      expect(framework).toMatch(rule);
     }
     expect(testSpecification).toMatch(/按适用性优先使用差分对拍或不变量\/状态序列属性测试/);
-    expect(installedReviewer).toMatch(/复核差分对拍或不变量\/状态序列属性测试的适用性/);
-    expect(review).toMatch(
-      /测试规格[^\n]*状态机、账本、权限、计费[^\n]*预演\/实跑、增量\/全量[^\n]*差分对拍或不变量\/状态序列属性测试的适用性[^\n]*组合边界/,
-    );
-    expect(review).toMatch(/不适用时[^\n]*理由[^\n]*契约用例/);
+    expect(framework).toMatch(/优先差分对拍或可重复的不变量\/状态序列属性测试/);
+    expect(framework).toMatch(/不适用时[^\n]*理由[^\n]*契约用例/);
     expect(Buffer.byteLength(source("AGENTS.md"), "utf8")).toBeLessThan(8000);
     const agents = s.read("AGENTS.md");
     const boundary = source("AGENTS.md")

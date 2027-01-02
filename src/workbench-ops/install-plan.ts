@@ -115,7 +115,6 @@ function managedPlan(kitRoot: string, root: string, manifest: KitManifest) {
   }
   const files = [
     ...manifest.managed.rendered_files,
-    ...manifest.managed.copied_files,
     ...manifest.managed.agent_files.map((f) => ".codex/agents/" + f),
   ];
   for (const rel of files)
@@ -125,6 +124,11 @@ function managedPlan(kitRoot: string, root: string, manifest: KitManifest) {
     if (plan.customization?.mode === "prepend")
       checkPrependProjection(root, id, directory, [...plan.files.keys()]);
     for (const [rel, file] of plan.files) assets.set(join(directory, rel), file);
+  }
+  // A selected skill plan owns its resources; copied assets provide the fallback.
+  for (const rel of manifest.managed.copied_files) {
+    if (!assets.has(rel))
+      put(rel, renderTemplate(readRequired(localPath(kitRoot, "core/" + rel)).toString(), vars));
   }
   if ((assets.get("AGENTS.md")?.bytes.length ?? 0) >= 8000)
     throw new Error(

@@ -73,12 +73,18 @@ test(
         (Bun.TOML.parse(s.read(`.codex/agents/${role}.toml`)) as { developer_instructions: string })
           .developer_instructions;
       const specReviewer = instructions("reviewer");
-      expect(specReviewer).toContain("Tech Stack Check");
-      expect(specReviewer).toMatch(/when[^\n]*理由[^\n]*方案/);
+      const frameworkPath = ".agents/skills/review/references/spec-review-framework.md";
+      expect(specReviewer).toMatch(
+        /完整模式[^\n]*\.agents\/skills\/review\/references\/spec-review-framework\.md[^\n]*执行五维规格评审/,
+      );
+      expect(specReviewer).toMatch(/轻量模式[^\n]*应用框架[^\n]*Tech Stack Check/);
+      const design = s.read(frameworkPath).match(/^## 三、技术设计\n[\s\S]+?(?=^## 四、)/m)?.[0] ?? "";
+      expect(design).toContain("Tech Stack Check");
+      expect(design).toMatch(/when[^\n]*理由[^\n]*方案/);
       // A relevant scenario cannot pass as N/A, and claimed USE needs a concrete design choice.
-      expect(specReviewer).toMatch(/(?:适用|涉及|命中)[^\n]*N\/A/);
-      expect(specReviewer).toMatch(/USE[^\n]*(?:未|不|却)[^\n]*落实[^\n]*prefer/);
-      expect(specReviewer).toMatch(/(?:N\/A|USE)[^\n]*(?:阻断|打回|Must-Fix)/);
+      expect(design).toMatch(/(?:适用|涉及|命中)[^\n]*N\/A/);
+      expect(design).toMatch(/USE[^\n]*(?:未|不|却)[^\n]*落实[^\n]*prefer/);
+      expect(design).toMatch(/(?:N\/A|USE)[^\n]*(?:阻断|打回|Must-Fix)/);
 
       const implementer = instructions("implementer");
       expect(implementer).toMatch(/(?:遵守|遵循|按)[^\n]*冻结[^\n]*(?:选型|Tech Stack Check)/);
