@@ -38,6 +38,19 @@ function checkedPath(root: string, rel: string, kind: EntryKind, required: boole
   return { path, status: lstatSync(path, { throwIfNoEntry: false }) };
 }
 
+/** Inspect only the existing projection of a mapped skill, including retained entries. */
+function checkTargetTree(root: string, rel: string) {
+  const { path, status } = checkedPath(root, rel, "directory", false);
+  if (!status) return;
+  for (const name of readdirSync(path).sort()) {
+    const child = `${rel}/${name}`;
+    const childStatus = lstatSync(`${path}/${name}`);
+    if (childStatus.isSymbolicLink()) throw new Error(`${child}: Symlink in development skill projection`);
+    if (childStatus.isDirectory()) checkTargetTree(root, child);
+    else if (!childStatus.isFile()) throw new Error(`${child}: expected ordinary file or directory`);
+  }
+}
+
 /** Plan every mapping before creating any directory or replacing any file. */
 function plan(root: string): Mapping[] {
   const source = checkedPath(root, sourceRoot, "directory", true).path;
@@ -69,6 +82,7 @@ function plan(root: string): Mapping[] {
   for (const id of readdirSync(source).sort()) {
     if (!validId.test(id)) throw new Error(`${sourceRoot}/${id}: invalid skill ID`);
     if (coreIds.has(id.toLowerCase())) throw new Error(`${sourceRoot}/${id}: core skill conflict`);
+    checkTargetTree(root, `${targetRoot}/${id}`);
     visit(id, "directory");
   }
   return mappings;
