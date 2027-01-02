@@ -68,6 +68,8 @@ flowchart TD
 
 审批前须核实面板绑定的目标主会话、窗格与输入框为空，确认后面板仅发送一次对应单行并回车。`submitted` 表示投递完成，批准以 UserPromptSubmit Hook 记录的 `actor=human` 见证和账本校验为准。批准单行可在有权主会话输入，普通问答不能代替批准。
 
+自动接力新会话若登记为仅供自动化使用，其身份可用于接力与移交通知，但不能用于面板审批。此时由操作者在有权主会话人工输入批准单行。原会话经严格直连重新登记，或在同一工作台正常恢复（resume）且独立复验与旧登记不同的 daemon 模式前台 Codex 进程身份后，可恢复原面板审批资格。身份缺证时继续使用人工单行。
+
 | 对象 | 批准 | 撤销 |
 | --- | --- | --- |
 | 规格 | `确认规格 <task-id>` | — |
@@ -145,7 +147,7 @@ forge ledger relay order-filter --summary "服务端筛选已完成" --next "页
 forge rex relay order-filter --layout tab --json
 ```
 
-同一序号不会重复创建。默认 `--layout split` 新建分屏，`tab` 对应同一 Rex session 中独立 window，可用 `--focus` 请求焦点。新 Codex 主会话在规范工作台根启动，仅带字面指令 `$ready order-filter`，由 SessionStart 正常登记和命名。
+同一序号不会重复创建。默认 `--layout split` 新建分屏，`tab` 对应同一 Rex session 中独立 window，可用 `--focus` 请求焦点。新 Codex 主会话在规范工作台根启动，仅带字面指令 `$ready order-filter`，由 SessionStart 正常登记和命名。接力登记可能仅用于自动化，面板审批资格与恢复条件见[人工批准与恢复](#人工批准与恢复)。
 
 回执的 `status`、`relay_seq`、`block_id`、`guidance` 表示实际动作及恢复指引，组合命令在账本回执中追加 `spawn`。只有新窗格与对应新会话已就绪才返回 `spawned`，无需等后续任务完成。`skipped` 表示重复或见证无效，`unavailable` 表示环境或 CLI 不可用，`failed` 表示动作或就绪失败。结果不确定时先核对可能已创建的窗格，明确未创建才可安全重试，也可手工启动新会话执行 `$ready order-filter`。
 
