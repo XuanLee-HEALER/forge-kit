@@ -15,7 +15,7 @@ Forge 审批短语仅由操作者在有权主会话单独发送一行，或由 R
 
    例如，H1..H2 缺口后已有 H2..H3 覆盖，派发 H1..H3，保留原缺口供核对；H1 与 H3 树相同时扩大至任务基线。quality 需从基线全审、business 只需小增量时，分别按各 `dispatch_ranges` 区间的 standard 或 partitioned 分诊派发。
 2. `standard` 默认仅派发 `forge ledger readiness` 算出的必需角色中该区间待审角色，即 `required_roles` 和命中的 `role_triggers` 所需补齐的评审。 不默认附带 `reviewer-simplify`，仅在大型重构、性能专项或操作者要求时额外追加，策略要求时照常派发。Root 任务书注明工作台根、repo、分支、固定 base/head、冻结轮和规格、计划中的完整范围及必需角色、角色水位、历史摘要、有效人工处置清单及报告路径。自举评审给候选检出的标尺路径。用 Codex 原生 `spawn_agent` 按角色名派发，首轮用 `fork_turns="none"`。规格与用例使用 `reviewer`。
-   完整模式编码前规格评审使用独立 reviewer，同读 SSOT、tech-spec.md、test-spec.md、适用的共同脱敏真机探测事实、生效规则和实际入口，按[五维规格评审框架](references/spec-review-framework.md)与 risk-rubric.md 核对、分流及复核。自举任务书指定候选框架及标尺。主控保持两位作者互盲，按归属回传必要摘要；阻断、歧义或关键缺证未清不得冻结。轻量 scope.md 按框架适用的技术设计、选型和验证设计判据核对。
+   完整模式核实账本人工 `SPEC_CONFIRMED` 后才派发两位互盲规格作者，编码前规格评审使用独立 reviewer，同读 SSOT、tech-spec.md、test-spec.md、适用的共同脱敏真机探测事实、生效规则和实际入口，按[五维规格评审框架](references/spec-review-framework.md)与 risk-rubric.md 核对、分流及复核。自举任务书指定候选框架及标尺。主控保持两位作者互盲，按归属回传必要摘要；阻断、歧义或关键缺证未清不得冻结。轻量 scope.md 按框架适用的技术设计、选型和验证设计判据核对。
 按实际 diff 分诊：Tier 0 仅文档/配置，核对真实影响；Tier 1 产品代码零差异且仅测试/夹具/验证辅助变化，轻量 quality 核对原断言、覆盖与冻结承诺无弱化，验证受影响部分并继承有证产品阶段；Tier 2 产品代码变化，评审验证受影响契约。除强制检查，因果输入改变或缺有效通过证据才重验，各档均遵守必需角色、覆盖及交付门槛。
 
 3. `standard` 由 Root 直接并行派发必需角色（限该段待审角色）。小增量且无新跨片交互、无须重审基线时，可直接逐角色复核实际缺口，首轮曾分片不构成继续派 controller 的理由。无必需角色时选择一个适用角色。业务、实现和接口文档分别由 `reviewer-business`、`reviewer-quality` 和 `reviewer-comments` 评审。接口文档使用[接口文档标尺](references/api-doc-rubric.md)。审稿人返回完整 Markdown 原稿。
@@ -72,12 +72,18 @@ forge ledger review-record "$TASK" --repo "$REPO" --branch "$BRANCH" \
 
 登记结果出现 `circuit_breaker.triggered: true` 时立即停止自动续修。`reason=convergence_stalled` 表示同任务、规范化 repo、分支及角色窗口内，当前有 ID 的有效原生 blocked 与紧邻上轮有共同 ID（`stalled_issues` 为全部交集）；上轮无 ID、无上轮、全部换新或隔轮重现均不触发此分支。当前省略 ID 时沿用至少三轮有效 blocked 的旧规则，含先前带 ID 的轮次。incomplete 和无效记录不计轮。同角色 pass、适用于该仓的规格确认、requirement/invariant 修订及匹配的 review-resume 重置窗口；提交变化、tech_spec/test_spec 修订及锁测重冻不重置。双命中时顶层显示停滞，`l3` 保留独立触发及计数。请操作者审视上游抽象或范围边界。独立 L3 熔断仍适用。说明触发前提、损失和修复代价，由操作者决定是否继续修复或接受风险。仅在操作者针对本轮明确批准继续后，才可按获准的任务、仓、分支和角色执行 `forge ledger review-resume <task-id> --reason <原因>`（目标参数见 `--help`），原因须如实记录本轮授权。禁止代理自行放行。恢复只重置匹配的熔断计数，未解决的评审阻断仍按原规则处理。对 native blocked L1/L2/L3 不修复时用 `forge ledger waiver create --task <id> --repo <repo> --review <seq> --reason "<接受理由与触发前提>" --revisit "<重议条件>" --disposition wont_fix` 申请，原 L3 risk_waiver 用法省略 disposition。审批提示明确原等级、影响、理由和重议条件，L1/L2 及红线不得淡化。只有操作者在主会话单行发送 `批准 rw-...` 或 `approve rw-...` 并经 UserPromptSubmit hook 记录 actor=human 后生效，代理不得自批。核对 readiness。批准只解除绑定 task_id、repo、branch、review_seq、role、report_sha256 的该条阻断并计入适用的已审范围。对精确 HEAD 和冻结轮已满足其余评审覆盖条件的候选，仅为批准该条处置无需重冻或重审。显式撤销或该角色水位越过该评审时失效；无关提交、HEAD 变化和未推进该角色水位的重冻保留效力。实际改变冻结承诺时仍按 amend 流程处理。
 
+## 两阶段防护门控
+
+规格阶段和交付前共用启用判定与[防护标尺](references/security-rubric.md)，按各仓实际边界和排除项适用。
+
+- 在工作台根运行 `forge instance show security <repo> --json`（根仓用 `.`，全局 default，同名仓用 ./default），检查实际 SSOT 的二级章节 `## Security Boundary` 至下个同级或上级标题间的实质责任、资产或输入边界。忽略 fenced code、空标题、示例、纯说明和占位句。生效 mode=pre_delivery 或实质任务声明即启用；未配置或 none 且无实质声明则直接跳过两阶段，无专项阅读、清单、派发或证据负担。启用但缺具体核对目标时，先按 grill 对齐。
+- 启用时规格阶段由两位作者独立写适用基础安全不变量和控制点、关键边界反例与证据要求，规格 reviewer 按五维框架与同源防护标尺核对威胁、控制点及反例。开发循环的 business、quality、simplify、comments 职责及评审计划照旧，禁止派发 `reviewer-security`。
+
 ## 独立交付前防护核对
 
-仅在常规评审和验证已收敛、待交付候选 SHA 稳定时，由 Root 按仓门控一次。开发循环禁止派发 `reviewer-security`，不属于常规评审角色或 Lane。
+仅在门控启用、常规评审和验证已收敛且待交付候选 SHA 稳定时，由 Root 按仓独立核对一次，reviewer-security 不属于常规评审角色或 Lane。
 
-- 在工作台根运行 `forge instance show security <repo> --json`（根仓用 `.`，全局 default，同名仓用 ./default），检查实际 SSOT 的二级章节 `## Security Boundary` 至下个同级或上级标题间的实质责任、资产或输入边界。忽略 fenced code、示例、纯说明和占位句。生效 mode=pre_delivery 或实质任务声明即启用，未配置或 none 且无声明则跳过，留门控结果。启用但缺具体核对目标时，先按 grill 对齐，待目标明确才派发。
-- 给独立只读 Deep `reviewer-security` 新上下文（`fork_turns="none"`），提供冻结边界、目标仓、实际候选 SHA、差异范围、已有证据及[防护标尺](references/security-rubric.md)。只核对差异涉及的已声明防护契约、正常数据流、控制责任和已有证据，禁止漏洞发现、利用路径编制及攻击性测试。
+- 给独立只读 Deep `reviewer-security` 新上下文（`fork_turns="none"`），提供目标仓、准确 base/head、差异范围、具体防护目标、完整模式冻结 ssot.md、tech-spec.md、test-spec.md 或轻量模式冻结 scope.md 与生效实例安全边界，以及候选已有实测回执及防护标尺；自举指定候选标尺路径。核对承诺控制点的实际落点、约定反例实测回执与缺口，以及差异有无未预期信任边界、新入口、控制点绕过或未声明暴露面。新增暴露或授权前提漂移回 SSOT 重议。仅核对声明防御及已有证据，禁止漏洞发现、利用路径编制、攻击性测试或外部扫描。
 - Root 保存绑定实际核对 SHA 的报告，展示从 SEC-01 起连续编号的白话清单。每项列证据等级、适用前提、影响范围、可选修复方案和忽略后果，无事项时明确记录。操作者可一次自然语言回复选择修复方案、忽略或延期；未明确项继续待决。按既有普通问题路由取得裁决。
 - 对每项执行 `forge ledger decide <task-id> --key security:<编号> --summary "<选择、理由、报告指向>"`；无事项保留原报告及门控结果。不得用 review-record 登记 blocked、参与开发熔断或要求逐项 rw-。按操作者选择修复，新候选必须重新取得有效常规评审和验证证据。该独立门控只派一次，修复循环不自动重派；报告保持原核对 SHA，修后证据绑定新候选。缺裁决或有效常规证据时停在交付门。独立防护核对不能替代常规评审或解除其阻断。
 
