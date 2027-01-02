@@ -22,23 +22,20 @@ import { verificationSupervisorSource } from "./embedded-scripts";
 import { fingerprintVerificationFailure, type FailureParser } from "../failure-parser/failure-parser";
 import type { VerificationLaunch } from "./verification-launch";
 import type { VerificationSupervisorLease } from "./verification-lease";
+import { type LsofProbe, verificationLsof } from "./verification-lsof";
 
-function writerGone(path: string, pid?: string) {
+/** Confirm that no writer holds the active log before retention deletes it. */
+export function writerGone(path: string, pid?: string, probe: LsofProbe = verificationLsof) {
   if (pid) {
     try {
       process.kill(Number(pid), 0);
     } catch (error) {
-      return (error as NodeJS.ErrnoException).code === "ESRCH";
+      if ((error as NodeJS.ErrnoException).code !== "ESRCH") return false;
     }
   }
   // Older names have no owner. Remove only when the OS confirms no open fd.
-  const lsof = Bun.which("lsof", { PATH: "/usr/sbin:/usr/bin:/sbin:/bin" });
-  if (!lsof) return false;
-  const check = spawnSync(lsof, ["-nP", ...(pid ? ["-a", "-p", pid] : []), "-t", "--", path], {
-    timeout: 1000,
-    encoding: "utf8",
-  });
-  return check.status === 1 && !check.stdout && !check.stderr && !check.error;
+  const check = probe(["-nP", ...(pid ? ["-a", "-p", pid] : []), "-t", "--", path]);
+  return check?.status === 1 && check.stdout === "" && check.stderr === "" && !check.error && !check.signal;
 }
 
 export function verificationLogDirectory(root: string, retentionDays: number, task?: string) {

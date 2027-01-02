@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.13.37]
+
+- Bound macOS verification lsof probes by reducing only their child process soft descriptor limit, preserving the existing timeout and requiring precise ownership and no-writer evidence. Restrict cancellation queries to bounded batches of candidate stdin holders and confirm ambiguous hits individually.
+- Clarify default verification evidence reuse after small repairs and synchronize the source, kit and documentation versions.
+
 ## [0.13.36]
 
 - Establish five-dimensional specification review, including vertical traceability, independent specification comparison, resilient design, verifiable tests and issue routing, with a shared security rubric from specification review through independent pre-delivery inspection.

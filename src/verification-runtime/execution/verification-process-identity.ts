@@ -1,4 +1,5 @@
 import { spawnSync as processProbe } from "node:child_process";
+import { type LsofProbe, verificationLsof } from "./verification-lsof";
 
 function processState(pid: number) {
   if (!Number.isSafeInteger(pid) || pid <= 0) return;
@@ -25,14 +26,11 @@ export function verificationProcessIdentity(pid: number): string | undefined {
   return processState(pid)?.identity;
 }
 
-function verificationProcessOwnsFile(pid: number, path: string) {
-  const lsof = Bun.which("lsof", { PATH: "/usr/sbin:/usr/bin:/sbin:/bin" });
-  if (!lsof) return false;
-  const result = processProbe(lsof, ["-nP", "-a", "-p", String(pid), "-t", "--", path], {
-    timeout: 1_000,
-    encoding: "utf8",
-  });
-  return result.status === 0 && result.stdout.trim() === String(pid);
+/** Authorize ownership only on a successful, exact PID witness. */
+export function verificationProcessOwnsFile(pid: number, path: string, probe: LsofProbe = verificationLsof) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  const result = probe(["-nP", "-a", "-p", String(pid), "-t", "--", path]);
+  return result?.status === 0 && !result.error && !result.signal && result.stdout.trim() === String(pid);
 }
 
 export function verifyPausedVerificationOwner(pid: number, identity?: string, witness?: string) {
