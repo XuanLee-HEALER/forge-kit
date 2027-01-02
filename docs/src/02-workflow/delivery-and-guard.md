@@ -22,7 +22,11 @@ forge ledger readiness order-filter --json
 
 如果本次订单筛选的终点是 PR，合并后用 `forge ledger pr-sync <task-id> --repo <repo> --branch <branch>` 查询平台、源分支及目标 HEAD，以本地图或平台接口证明候选在主干可达。配置允许推送时，`push-sync` 核对远端引用和候选，网络查询后复核挂载与版本。分支关系不符无法取得回执。
 
-多任务发布可先分别 `handoff`，任务成为 HANDED_OFF 并保留 PR、已验 HEAD、Ledger-Tip 等见证。按实际移交成员建发布批次，验证见证后进入获准 Runbook。成员变化须停止并复核。
+多任务发布可先分别 `handoff`，任务成为 HANDED_OFF 并保留 PR、已验 HEAD、Ledger-Tip 等见证。Rex 中可选 `--notify-session <target>`，将固定见证投递给同工作台内唯一、仍在运行的目标 Codex 会话，也可在登记后用 `forge rex handoff order-filter --to <target>` 补充投递。
+
+接收者自行核验 task ID、逐仓分支、已验 HEAD、PR 和 Ledger-Tip，再按原权限建批或吸收子任务。投递仅交接事实，人工批准、撤销和豁免指令不会通过此入口转交。投递失败保留账本见证，若发送结果不确定先人工核对目标输入；其他恢复方法见 [Rex](../03-control-plane/rex.md#自动接力与定向移交)。
+
+按实际移交成员建发布批次，验证见证后进入获准 Runbook。成员变化须停止并复核。
 
 配置声明的部署阶段可用独立只读观察器核查动作 ID、终点、版本和完成状态。部署命令成功仍须核验实际目标，回执齐备才执行 `forge ledger close order-filter`。
 

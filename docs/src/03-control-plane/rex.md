@@ -128,6 +128,39 @@ forge rex sessions --dir /path/to/workspace --json
 
 按开始时间倒序列名称、目录、会话、任务、审计及 token 用量，关联缺证时保留会话并标明缺失。`--dir` 与各搜索词为大小写不敏感匹配，`--limit` 最后截断结果。发现串扰时首先核查共享 daemon、stderr 类型、原始窗格和账本归属，避免借重发审批试探目标。
 
+## 自动接力与定向移交
+
+订单筛选的服务实现结束后，主会话可以登记接力并在独立的新会话中继续页面联调。发布或父会话需要接收已经移交的成果时，也可以向一个明确的会话传递见证。两种操作均先依账本确认事实，再尝试 Rex 动作。
+
+```sh
+forge ledger relay order-filter --summary "服务端筛选已完成" --next "页面联调" --spawn --json
+forge rex relay order-filter --layout tab --json
+```
+
+第一条先提交接力再派生，若已单独登记接力，可使用第二条消费当前有效接力。同一序号不会重复创建。默认 `--layout split` 新建分屏，`tab` 对应同一 Rex session 中独立 window，可用 `--focus` 请求焦点。新 Codex 主会话在规范工作台根启动，仅带字面指令 `$ready order-filter`，由 SessionStart 正常登记和命名。
+
+回执的 `status`、`relay_seq`、`block_id`、`guidance` 表示实际动作及恢复指引，组合命令在账本回执中追加 `spawn`。只有新窗格与对应新会话已就绪才返回 `spawned`，无需等后续任务完成。`skipped` 表示重复或见证无效，`unavailable` 表示环境或 CLI 不可用，`failed` 表示动作或就绪失败。结果不确定时先核对可能已创建的窗格，明确未创建才可安全重试，也可手工启动新会话执行 `$ready order-filter`。
+
+```sh
+forge ledger handoff order-filter --notify-session "$TARGET" --json
+forge rex handoff order-filter --to "$TARGET" --note "服务端与页面验收已结束" --json
+```
+
+第一条先登记移交并通知，若已单独登记移交，可选择第二条投递。通知使用当前 HANDED_OFF 见证中的任务、分支、已验 HEAD、PR 和 Ledger-Tip，`--note` 仅补充事实。接收会话须自行核验见证，再按原有权限处理发布或吸收。目标使用 `forge rex sessions --json` 查到的完整会话名、session ID 或 block ID，必须唯一且属于同一规范工作台，不能指向当前会话或当前窗格。投递前检查窗格存活及登记的前台 Codex 进程身份，发送文本和提交前再次核验目标与见证。
+
+下表是移交对象的状态，组合命令在原账本回执中追加 `notification`，包含 `status`、`target`、`detail`、`guidance`。`dispatched` 代表已提交文本，接收者处理结果需独立核验。
+
+| 状态 | 含义与处理 |
+| --- | --- |
+| `dispatched` | 已定向投递，等待接收方核验 |
+| `unreachable` | 目标缺失、已退出或身份无法确认，核对登记及进程 |
+| `ambiguous` | 匹配多个目标，重新确认唯一完整标识 |
+| `unavailable` | 非 Rex 或 CLI 不可用，手工交接有效见证 |
+| `denied` | 越界、自投或含人工审批内容，检查合法事实和目标 |
+| `failed` | 见证无效或发送故障，先核对账本；结果不确定时先检查目标是否已有未提交输入 |
+
+移交载荷及最终文本均检查人工批准、撤销和豁免语法及危险终端输入，命中即拒绝，不向目标发送内容或按键。两种操作都保留已提交的账本见证，独立 Rex 命令不会再写接力或移交事件。JSON 回执区分账本写入与外部结果，未兑现自动化通常退出 1，成功和确定已派生的幂等跳过退出 0。人工恢复时仅交接有效事实，批准仍由有权主会话的操作者按原流程提交。
+
 ## 代码路标
 
 - 问答、能力、面板和审批：`src/rex/ask.ts`、`status.ts`、`ask-switch.ts`、`pending.ts`、`navigation.ts`、`submission.ts` 与 `core/rex/forge_kit.lua`。

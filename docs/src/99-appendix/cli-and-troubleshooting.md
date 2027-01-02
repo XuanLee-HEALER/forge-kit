@@ -33,6 +33,10 @@ forge verify --help
 | `forge rt list --json` | 查询运行时绑定，再按能力使用 `status`、`changes`、`logs`、`query`、`metrics` |
 | `forge ui list --json` | 查询本机注册表，`serve` 启动预览 |
 | `forge rex status --json` | 查询 Rex 集成状态 |
+| `forge ledger relay <task-id> --summary <text> --next <text> --spawn` | 保存接力并在 Rex 派生新会话 |
+| `forge rex relay <task-id>` | 消费当前有效接力，可选 `--layout split\|tab`、`--focus` |
+| `forge ledger handoff <task-id> --notify-session <target>` | 固定移交见证并定向通知 |
+| `forge rex handoff <task-id> --to <target>` | 投递已有移交见证，可选 `--note <text>` |
 | `forge git status --json` | 查看任务仓的 Git 状态 |
 | `forge git drift` | 分析版本漂移 |
 | `forge git sweep` | 预览仓清理，`--apply` 执行 |
@@ -143,6 +147,12 @@ forge rex sessions --json
 检查 `in_rex`、`managed`、`ask_attemptable`、`ask_available` 和 `reason`。共享 daemon 下需区分终端前台进程、工作台及 Codex 会话归属，自动拒绝代表该次问答结束。无法证明唯一目标时，回到受支持的本地问答或主会话审批入口。
 
 设置 `FORGE_REX_ASK=off` 可以禁用原生问答能力探测。在 Codex 共享 daemon 下，单窗格需要独立启动时使用 `FORGE_REX_ASK=off codex --no-daemon`，详见 [Rex](../03-control-plane/rex.md)。
+
+## Rex 接力或移交未兑现
+
+先从 JSON 回执区分已提交账本见证和 `spawn`、`notification` 的结果。独立 Rex 命令只读取当前有效见证，可用 `forge ledger memory "$TASK" --json` 核对接力，用 `forge ledger show "$TASK" --json` 核对移交状态，再用 `forge rex sessions --json` 定位同工作台唯一目标。
+
+接力已派生时使用现有会话，结果不确定时先核对可能已创建的窗格，明确未创建才可重试或手工执行 `$ready <task-id>`。移交结果不确定时先检查目标是否已有未提交输入，禁止自动重发、补键或改投。非 Rex 环境可手工交接已验证见证。人工审批内容被拒绝时按原有人工流程办理，不将被拒内容带入手工交接。详见 [Rex 自动接力与定向移交](../03-control-plane/rex.md#自动接力与定向移交)。
 
 ## 共享分支发生漂移
 

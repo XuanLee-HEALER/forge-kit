@@ -63,7 +63,11 @@ forge ledger memory order-filter --json
 forge ledger relay order-filter --summary "已完成服务端筛选" --next "核对页面联调"
 ```
 
-Relay 成功后才能关闭旧主会话，启动新会话执行 `$ready`。先查任务、工作树、实际 Git HEAD 和最新规格，再用记忆的冻结与证据；`repos[].head_sha` 是账本绑定，`repos[].live_head_sha` 是当前可读取的 checkout HEAD。
+Relay 成功后可手工启动新主会话执行 `$ready order-filter`。在 Rex 中可用 `--spawn` 自动派生，也可用 `forge rex relay order-filter` 消费当前有效接力记录。两种方式共享账本见证和防重状态，具体用法见 [Rex](../03-control-plane/rex.md#自动接力与定向移交)。
+
+同一工作台、任务和 `relay_seq` 至多派生一次。只有新窗格和对应的独立 Codex 会话均已就绪，回执才显示 `spawned`，旧会话保持打开。已派生或结果不确定时禁止盲目重发；明确未创建时可重试，或手工执行 `$ready order-filter`，下一有效序号独立处理。
+
+自动化失败不撤销已提交的接力记录，任务仍为 OPEN。接手者先查任务、工作树、实际 Git HEAD 和最新规格，再用记忆的冻结与证据；`repos[].head_sha` 是账本绑定，`repos[].live_head_sha` 是当前可读取的 checkout HEAD。
 
 冻结、修订、决定、阶段检查点或 HEAD 变化可能使旧接力变为 `[STALE]`。JSON 中保留 `relay.stale_reasons` 和历史内容；紧凑简报只给过期提示，优先显示当前阶段及核心状态。如果实时 HEAD 不可读，应先恢复 checkout 定位。
 

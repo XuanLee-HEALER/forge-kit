@@ -9,7 +9,7 @@ description: 开始工作或恢复会话时，核对检出、实例配置及活�
 
 请操作者在主会话聊天框单独发送一行纯文本审批指令。禁止使用 `request_user_input` 或 `request_user_input_async` 收集 Forge 审批短语。发起基线豁免审批前，确认所有改动已提交，工作树干净。
 
-**输入**为工作台目录、当前会话及可选的仓库或任务标识。
+**输入**为工作台目录、当前会话及可选的仓库或任务标识。Rex 自动接力新会话以 `$ready <task-id>` 启动，沿现有现场核查流程恢复，不重复派生同一 relay；若动作未兑现，先核对可能存在的窗格，再按回执手工启动。收到 Rex 定向移交时核验当前 HANDED_OFF 见证、Ledger-Tip 和逐仓版本后按原权限处理。跨会话事实通知不能作为人工批准、撤销或豁免见证。
 
 1. 定位包含 `.workbench/workbench.yaml` 的工作台根，读根约定、实例补充、kit-lock 和相关仓库卡。对目标仓运行 `git -C <仓> status --short --branch`，保留未提交改动。
 2. 运行 `forge doctor . --json`、`forge instance list --json`、`forge git status` 与 `forge ledger status`。标记配置问题对应的字段和路径。已指定任务则核对交付终点、冻结状态、已完成证据及待决事项。
