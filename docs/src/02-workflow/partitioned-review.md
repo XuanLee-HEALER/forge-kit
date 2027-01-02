@@ -25,7 +25,9 @@
 | `dispatch_ranges` | 适合正式派发和登记的区间，列明角色、规模、分诊结果。 |
 | `blockers` | 独立于待派发区间的未决评审和无法派发等阻断。 |
 
-登记区间的终点必须是当前分支 HEAD，两个端点的树差异应当非空。因此计划可能扩展一个历史缺口至 HEAD。例如 H1..H2 缺少 quality 覆盖，而 H2..H3 已有记录，派发时仍须审查 H1..H3。若端点树相同，程序尝试扩大到基线，仍无法派发时报告阻断。即使 `dispatch_ranges` 为空，Root 也必须继续核对 `blockers`。
+登记区间的终点必须是当前分支 HEAD，两个端点的树差异应当非空。因此计划可能扩展一个历史缺口至 HEAD。例如 H1..H2 缺少 quality 覆盖，而 H2..H3 已有记录，派发时仍须审查 H1..H3。
+
+若端点树相同，程序尝试扩大到基线，仍无法派发时报告阻断。即使 `dispatch_ranges` 为空，Root 也必须继续核对 `blockers`。
 
 规模分诊发生于每一个派发区间。`src/ledger/review/review-plan.ts` 统计 Git 树差异中的手写文件数与增删行数，目前任一达到 30 个文件或 1500 行即为 `partitioned`，其余为 `standard`。实例的角色策略可以不同，因此同一任务中 quality 的全范围可能需要分片，business 的小增量却适用常规评审。计划给出 `stats`、`thresholds` 和 `triggered`，派发时应以该结果为准。
 
