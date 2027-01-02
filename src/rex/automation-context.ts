@@ -105,14 +105,15 @@ export function automationSource(root: string, deadline: number): SourceResult {
   }
   const { rows } = listing;
   const sessionId = lifecycleSession();
-  const ancestry = sourceCodexAncestry(Math.min(1500, deadline - Date.now()));
+  const ancestry = sourceCodexAncestry(Math.min(1500, deadline - Date.now()), true);
   const terminal = confirmedTerminalSource(ancestry, block, selector, root, deadline);
-  const identity = ancestry.root ?? terminal?.identity;
+  const identity = ancestry.root ?? terminal?.identity ?? ancestry.detachedCandidate;
+  const detached = !ancestry.root && !terminal && !!ancestry.detachedCandidate;
   const matching = readSessions().filter(
     (row) =>
-      row.block_id === block &&
+      (detached || row.block_id === block) &&
       row.process &&
-      (!sessionId || row.session_id === sessionId) &&
+      (detached || !sessionId || row.session_id === sessionId) &&
       sameWorkbench(row, root) &&
       identity &&
       sameProcess(row.process, identity),
@@ -122,6 +123,7 @@ export function automationSource(root: string, deadline: number): SourceResult {
     return { status: "failed", detail: "Source block could not be confirmed" };
   if (
     matching.length === 1 &&
+    (!detached || (!!sessionId && record.session_id === sessionId && record.block_id === block)) &&
     record.process &&
     confirmTarget({ block, selector, identity: record.process }, root, deadline, { directChild: !!terminal })
   )
@@ -133,6 +135,7 @@ export function automationSource(root: string, deadline: number): SourceResult {
     !sessionId &&
     !ancestry.root &&
     !ancestry.terminalCandidate &&
+    !ancestry.detachedCandidate &&
     !ancestry.daemon &&
     resolveNotifyTarget()
   ) {

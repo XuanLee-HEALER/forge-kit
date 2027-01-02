@@ -269,8 +269,8 @@ function classifyAncestry(rows: Map<number, ProcessRow>, pid: number, deadline: 
 }
 
 /** Find a continuous terminal prefix, retaining a boundary candidate only for explicit Rex source proof. */
-export function sourceCodexAncestry(timeout = 1500) {
-  const unknown = { root: null, daemon: false, terminalCandidate: null };
+export function sourceCodexAncestry(timeout = 1500, automation = false) {
+  const unknown = { root: null, daemon: false, terminalCandidate: null, detachedCandidate: null };
   const deadline = Date.now() + timeout;
   const rows = processSnapshot(timeout);
   if (!rows) return unknown;
@@ -304,9 +304,30 @@ export function sourceCodexAncestry(timeout = 1500) {
   return {
     root: blocked ? null : found,
     daemon: false,
+    detachedCandidate: automation ? detachedAutomationCandidate(rows, deadline) : null,
     terminalCandidate:
       terminalCandidate && processStartSecond(terminalCandidate.started) !== null ? terminalCandidate : null,
   };
+}
+
+/** Only automation may cross a continuous detached prefix to the first live foreground Codex. */
+function detachedAutomationCandidate(rows: Map<number, ProcessRow>, deadline: number) {
+  const caller = rows.get(process.pid);
+  if (!caller || caller.ppid !== process.ppid || !["?", "??"].includes(caller.tty)) return null;
+  let candidate: ProcessIdentity | null = null;
+  let pid = caller.pid;
+  for (let depth = 0; depth < 24 && pid > 1; depth++) {
+    const row = rows.get(pid);
+    if (!row || classify(row, deadline) !== "ordinary" || !validNotificationRow(row)) return null;
+    if (!["?", "??"].includes(row.tty)) {
+      if (!candidate) {
+        if (!foregroundCodex(row) || !/^ttys[0-9]+$/.test(row.tty)) return null;
+        candidate = identity(row);
+      } else if (row.tty !== candidate.tty || codexExecutable(row.command)) return null;
+    } else if (codexExecutable(row.command)) return null;
+    pid = row.ppid;
+  }
+  return pid === 1 && Date.now() < deadline ? candidate : null;
 }
 
 /** Distinguish verified daemon ancestry from missing or unsafe foreground identity in one snapshot. */
