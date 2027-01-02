@@ -235,6 +235,7 @@ export const fileSeconds: Readonly<Record<string, number>> = {
   "tests/rex/capability-docs.test.ts": 1,
   "tests/rex/capability-probe.test.ts": 10,
   "tests/rex/daemon-isolation-regression.test.ts": 11,
+  "tests/rex/direct-terminal-source.test.ts": 35,
   "tests/rex/docs.test.ts": 1,
   "tests/rex/followup-cache.test.ts": 1,
   "tests/rex/followup-data.test.ts": 2,
