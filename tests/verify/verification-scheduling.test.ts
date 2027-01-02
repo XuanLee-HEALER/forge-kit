@@ -513,6 +513,15 @@ test(
       f.configure(1);
       const first = f.checkout("blocked-preparation");
       f.blockIsolatedCheckout(first.head);
+      const ready = Bun.spawnSync(["git", "rev-parse", "HEAD"], {
+        cwd: first.dir,
+        env: f.s.env,
+        timeout: 3000,
+      });
+      expect(ready.exitCode, "Checkout Git shim readiness failed").toBe(0);
+      expect(ready.stdout.toString().trim(), "Checkout Git shim readiness returned an unexpected HEAD").toBe(
+        first.head,
+      );
       const old = f.launch(first, "--isolated");
       const blockedTree = await f.observed(first);
       expect(blockedTree.map(({ role }) => role).sort()).toEqual(["git", "git-child", "git-grandchild"]);
