@@ -38,6 +38,15 @@ test("T05/T12 portable distribution self-bootstraps outside the checkout", () =>
   symlinkSync(join(kit, "node_modules"), join(source, "node_modules"));
   const sourceCli = join(source, "bin/forge");
   s.ok([sourceCli, "init", source], s.root);
+  for (const [path, marker] of [
+    ["dev-skills/book-writing/package-sentinel.txt", "development source sentinel"],
+    [".agents/skills/book-writing/SKILL.md", "development projection sentinel"],
+  ]) {
+    const file = join(source, path);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, marker);
+    expect(readFileSync(file, "utf8")).toBe(marker);
+  }
   const session = "private-pack-rollout-session";
   const privateText = "synthetic private pack audit body";
   const sensitive = "fixture-only-pack-secret";
@@ -80,6 +89,8 @@ test("T05/T12 portable distribution self-bootstraps outside the checkout", () =>
   s.ok(["bun", "pm", "pack", "--quiet", "--ignore-scripts", "--filename", archive], source);
   const files = s.ok(["tar", "-tzf", archive], s.root).trim().split("\n");
   expect(files).toContain("package/dist/cli.js");
+  expect(files).toContain("package/global-skills/forge-kit/SKILL.md");
+  expect(files.join("\n")).not.toMatch(/(?:^|\/)(?:dev-skills|book-writing)(?:\/|$)/m);
   for (const path of ["LICENSE", "README.md", "README.zh-CN.md"]) expect(files).toContain("package/" + path);
   expect(files).toContain("package/core/.codex/agents/executor.toml");
   expect(files.some((file) => /^package\/(review-agents|src)\//.test(file))).toBe(false);
@@ -92,7 +103,14 @@ test("T05/T12 portable distribution self-bootstraps outside the checkout", () =>
   s.ok(["tar", "-xzf", archive], s.root);
   for (const path of files.filter((file) => !file.endsWith("/"))) {
     const candidate = readFileSync(join(s.root, path));
-    for (const privateMarker of [session, privateText, sensitive, ".workbench/audit/private-pack-task"]) {
+    for (const privateMarker of [
+      session,
+      privateText,
+      sensitive,
+      ".workbench/audit/private-pack-task",
+      "development source sentinel",
+      "development projection sentinel",
+    ]) {
       expect(candidate.includes(privateMarker), path).toBe(false);
     }
   }
@@ -142,6 +160,9 @@ test("T05/T12 portable distribution self-bootstraps outside the checkout", () =>
   expect(readFileSync(parentConfig, "utf8")).toBe("repos: []\n");
   expect(readdirSync(dirname(parentConfig))).toEqual(["workbench.yaml"]);
   s.ok([forge, "init", s.work], release);
+  s.ok([forge, "sync", s.work], release);
+  expect(s.run([forge, "instance", "show", "skill", "book-writing", "--json"], s.work).code).not.toBe(0);
+  expect(existsSync(join(s.work, ".agents/skills/book-writing"))).toBe(false);
   expect(Bun.TOML.parse(s.read(".codex/agents/executor.toml"))).toMatchObject({ name: "executor" });
   const linked = join(s.root, "worktree");
   s.git(s.work, "worktree", "add", "-b", "self-bootstrap", linked, "HEAD");

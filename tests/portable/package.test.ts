@@ -100,6 +100,7 @@ test("A02/P01 archive contains exactly the supported distribution and frozen lic
     .split("\n")
     .map((name) => name.replace(/\/$/, ""));
   expect(new Set(listed).size).toBe(listed.length);
+  expect(listed.join("\n")).not.toMatch(/(?:^|\/)(?:dev-skills|book-writing)(?:\/|$)/m);
   expect(listed.sort()).toEqual(
     [releaseRoot, ...entries(contents).map((name) => `${releaseRoot}/${name}`)].sort(),
   );
@@ -190,6 +191,17 @@ test("A02 incomplete build and undeclared assets cannot produce a new qualified 
       }
     } finally {
       writeFileSync(skill, original);
+    }
+    for (const path of ["core/.agents/skills/book-writing", "global-skills/book-writing"]) {
+      const injected = join(source, path);
+      mkdirSync(injected, { recursive: true });
+      writeFileSync(join(injected, "SKILL.md"), "development skill in release assets");
+      try {
+        requireFailure(just(s, "package", source), /unexpected|invalid|unknown|unapproved|undeclared/i);
+        expect(existsSync(join(output, archiveName))).toBe(false);
+      } finally {
+        rmSync(injected, { recursive: true });
+      }
     }
     const undeclared = join(source, "dist/ui/private.txt");
     writeFileSync(undeclared, "fixture");
