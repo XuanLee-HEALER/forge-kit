@@ -1,6 +1,6 @@
 # 三分钟上手
 
-先[安装 ForgeKit](installation.md)，在 Git 主检出初始化工作台，再打开本机只读观测台确认登记。初始化会写入 Codex 规则与配置，建议用独立示例仓体验。
+开始正式开发前，先[安装 ForgeKit](installation.md)并为 Git 项目建立工作台。初始化会写入 Codex 规则与配置，建议用独立示例仓体验。随后可打开本机只读观测台确认项目登记。
 
 ## 初始化并登记项目
 
@@ -74,12 +74,12 @@ forge add-repo "$workspace/repo-b" --workbench "$workspace"
 
    `checked: false` 表示信任状态未知（例如配置缺失、不可读或解析失败），两个计数均为零。`checked: true` 时前者是信任记录数，后者是待查 handler 数；记录数少于 handler 数时须核实未信任项，均为零表示没有待查 handler。计数相等仍须逐项检查；诊断独立于 `ok` 和退出状态。
 
-选装全局技能后，新会话可用 `$forge-kit` 获取初始化或交接帮助。可选安装 Rex（`forge rex install`），详见[Rex 原生终端协作](../03-control-plane/rex.md)。
+选装全局 skill后，新会话可用 `$forge-kit` 获取初始化或交接帮助。可选安装 Rex（`forge rex install`），详见[Rex 原生终端协作](../03-control-plane/rex.md)。
 
 ## 开始第一项正式任务
 
-1. 在工作台执行 `forge ledger status` 查已有任务，避免重复登记。用 `$grill` 与 Codex 澄清可观察承诺和验收边界，再由 `$feature` 登记并编排工作。
-2. 完整模式下，SSOT 完成后需操作者在主会话单独发送 `确认规格 <task-id>`，核对 `SPEC_CONFIRMED` 已入账，再独立派生技术与测试规格。独立评审通过并符合承诺和风险边界后冻结。
+1. 在工作台执行 `forge ledger status` 查已有任务，避免重复登记。以订单查询增加状态筛选为例，用 `$grill` 与 Codex 明确默认显示全部可见订单、选中待发货只显示可见的待发货订单、清空筛选恢复全部可见订单这些承诺，再由 `$feature` 登记并编排工作。
+2. 完整模式下，记录统一需求承诺的文件 SSOT 完成后需操作者在主会话单独发送 `确认规格 <task-id>`，核对 `SPEC_CONFIRMED` 已入账，再独立派生技术与测试规格。独立评审通过并符合承诺和风险边界后冻结。
 3. 实现及契约用例各自完成后，按适用角色审查固定候选，运行任务级 `forge verify --task <task-id> --mode all`，以 `forge ledger readiness <task-id> --json` 检查缺口。满足批准的终点后，在任务 checkout 执行 `forge ledger close <task-id>`，再核对并按需清理任务工作树和运行目录。
 
 源码维护者完成构建后，可先在 ForgeKit 源码根运行下列命令，指定目标工作台。进入目标工作台后，按上文步骤使用其受管入口 `.workbench/bin/forge`。
