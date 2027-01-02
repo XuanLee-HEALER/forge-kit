@@ -135,6 +135,7 @@ export function identifySubmission(block: string, raw: string): Identity {
   const proc = record?.process;
   if (
     candidates.length !== 1 ||
+    record?.automation_only ||
     !proc ||
     proc.pid !== foreground ||
     !processInTerminal(proc, child) ||

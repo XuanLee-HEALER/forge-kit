@@ -30,6 +30,7 @@ export interface SessionRecord {
   workbench_root: string;
   block_id?: string;
   process?: ProcessIdentity;
+  automation_only?: true;
 }
 
 function decodeSessions(raw: string | null): SessionRecord[] {
@@ -49,6 +50,7 @@ function decodeSessions(raw: string | null): SessionRecord[] {
         typeof row.started_at !== "string" ||
         !Number.isFinite(Date.parse(row.started_at)) ||
         (row.block_id !== undefined && !safeBlockId(row.block_id)) ||
+        (row.automation_only !== undefined && row.automation_only !== true) ||
         (row.process !== undefined &&
           (!row.process ||
             !Number.isSafeInteger(row.process.pid) ||
@@ -164,6 +166,9 @@ export function registerSession(workbenchRoot: string, input: CodexHookInput): S
     const targetRoot = ancestry.daemon || terminal ? root : null;
     const automation = terminal ? { directChild: true } : undefined;
     if (target && !confirmTarget(target, targetRoot, deadline, automation)) target = null;
+    // Keep the approval exclusion across incomplete or daemon refreshes until strict direct ancestry is proven.
+    const automationOnly =
+      Boolean(target && terminal) || (previous?.automation_only === true && !(target && direct));
     const record: SessionRecord = {
       name: previous?.name ?? prefix + String(max + 1).padStart(2, "0"),
       session_id: sessionId,
@@ -171,6 +176,7 @@ export function registerSession(workbenchRoot: string, input: CodexHookInput): S
       cwd,
       workbench_root: root,
       ...(target && { block_id: target.block, process: target.identity }),
+      ...(automationOnly && { automation_only: true as const }),
     };
     // A verified direct root SessionStart supersedes the block's previous delivery identity.
     if (target && !ancestry.daemon) {
