@@ -115,7 +115,12 @@ function createProgram() {
   registerToolCommands(program);
   registerLedgerCommands(program);
   registerUiCommands(program);
-  registerRexCommands(program);
+  registerRexCommands(program, {
+    independentRelay: async (task, options) =>
+      (await import("./ledger/rex-automation")).independentRelay(task, options),
+    independentHandoff: async (task, to, note) =>
+      (await import("./ledger/rex-automation")).independentHandoff(task, to, note),
+  });
   program
     .command(auditRefreshWorkerCommand, { hidden: true })
     .description("Refresh eligible audit archives for the supplied tasks")
