@@ -26,8 +26,8 @@ function liveTarget(target: string, expected: SessionRecord, root: string, deadl
   const inspection = parseRexObject(queryRex(["-s", block, "block", "inspect", block, "--json"], deadline));
   const selector = inspection?.session_id;
   if (!safeBlockId(selector) || object(inspection?.block)?.block_id !== block) return null;
-  const rows = blockRows(selector, deadline);
-  if (!rows?.some((row) => row.block_id === block)) return null;
+  const listing = blockRows(selector, deadline);
+  if (!("rows" in listing) || !listing.rows.some((row) => row.block_id === block)) return null;
   return confirmTarget({ block, selector, identity: expected.process }, root, deadline, {}) ? selector : null;
 }
 

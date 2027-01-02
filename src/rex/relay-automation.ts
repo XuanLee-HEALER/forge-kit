@@ -1,6 +1,6 @@
 import { parseRexObject } from "./process-cli";
 import { automationSource, blockRows, queryRex, sameWorkbench } from "./automation-context";
-import { relayReceipt, type RelayReceipt, safeTaskId } from "./automation-receipts";
+import { relayReceipt, type RelayOutcome, safeTaskId } from "./automation-receipts";
 import { withRelayOperation } from "./relay-operations";
 import { confirmTarget, safeBlockId } from "./session-target";
 import { readSessions } from "./sessions";
@@ -14,7 +14,7 @@ export function spawnRelay(
   current: (expected?: number) => number | null,
   options: RelayOptions,
   expected?: number,
-): RelayReceipt {
+): RelayOutcome {
   let seq: number | null = null;
   let block: string | null = null;
   let uncertain = false;
@@ -99,8 +99,9 @@ export function spawnRelay(
         if (matches.length === 1) {
           const row = matches[0];
           const listing = blockRows(source.selector, readyDeadline);
-          const active = listing?.find((item) => item.block_id === block);
-          const original = listing?.find((item) => item.block_id === source.block);
+          const rows = "rows" in listing ? listing.rows : [];
+          const active = rows.find((item) => item.block_id === block);
+          const original = rows.find((item) => item.block_id === source.block);
           const window = layout === "tab" ? created.window_id : original?.window_id;
           const inspected = safeBlockId(window)
             ? parseRexObject(
@@ -149,11 +150,4 @@ export function spawnRelay(
       uncertain || seq !== null ? "unknown" : "ledger",
     );
   }
-}
-
-export function relaySucceeded(receipt: RelayReceipt): boolean {
-  return (
-    receipt.status === "spawned" ||
-    (receipt.status === "skipped" && receipt.guidance.startsWith("Relay already spawned."))
-  );
 }

@@ -6,7 +6,7 @@ import { findWorkbenchRoot } from "../workbench/config";
 import { localWorkbenchDirectory } from "./paths";
 import { resolveNotifyTarget } from "./notify-target";
 import { localRexServer } from "./process";
-import { parseRexObject, runRex } from "./process-cli";
+import { parseRexObject, runRex, type RexResult } from "./process-cli";
 import { codexAncestry, sameProcess } from "./process-identity";
 import {
   confirmTarget,
@@ -54,17 +54,21 @@ export function queryRex(args: string[], deadline: number) {
   return runRex(["--autostart=false", ...args], deadline - Date.now());
 }
 
-export function blockRows(selector: string, deadline: number): BlockRow[] | null {
-  const listing = parseRexObject(queryRex(["-s", selector, "block", "list", "--json"], deadline));
-  if (!Array.isArray(listing?.blocks)) return null;
+type BlockListing = { rows: BlockRow[] } | { status: Exclude<RexResult["status"], "ok"> | "invalid" };
+
+export function blockRows(selector: string, deadline: number): BlockListing {
+  const result = queryRex(["-s", selector, "block", "list", "--json"], deadline);
+  if (result.status !== "ok") return { status: result.status };
+  const listing = parseRexObject(result);
+  if (!Array.isArray(listing?.blocks)) return { status: "invalid" };
   const rows: BlockRow[] = [];
   for (const value of listing.blocks) {
     const row = object(value);
     if (!row || !safeBlockId(row.block_id) || rows.some((prior) => prior.block_id === row.block_id))
-      return null;
+      return { status: "invalid" };
     rows.push({ ...row, block_id: row.block_id });
   }
-  return rows;
+  return { rows };
 }
 
 export function sameWorkbench(record: SessionRecord, root: string): boolean {
@@ -87,6 +91,7 @@ export function automationSource(root: string, deadline: number): SourceResult {
   const result = queryRex(["whoami", "--json"], deadline);
   if (result.status === "no_cli" || result.status === "failed")
     return { status: "unavailable", detail: "Rex CLI or client unavailable" };
+  if (result.status === "timeout") return { status: "failed", detail: "Rex source identity query timed out" };
   const reply = parseRexObject(result);
   const principal = object(reply?.principal);
   const selector = reply?.session_id;
@@ -100,7 +105,14 @@ export function automationSource(root: string, deadline: number): SourceResult {
   )
     return { status: "failed", detail: "Source identity unavailable" };
 
-  const rows = blockRows(selector, deadline);
+  const listing = blockRows(selector, deadline);
+  if (!("rows" in listing)) {
+    if (listing.status === "timeout")
+      return { status: "failed", detail: "Rex source block listing timed out" };
+    if (listing.status === "no_cli") return { status: "unavailable", detail: "Rex CLI unavailable" };
+    return { status: "failed", detail: "Source block listing could not be confirmed" };
+  }
+  const { rows } = listing;
   const sessionId = lifecycleSession();
   const ancestry = codexAncestry(Math.min(1500, deadline - Date.now()));
   const matching = readSessions().filter(
@@ -136,5 +148,11 @@ export function automationSource(root: string, deadline: number): SourceResult {
     )
       return { source: { block, selector, sessionId: null, rows } };
   }
-  return { status: "failed", detail: "Source session could not be confirmed" };
+  return {
+    status: "failed",
+    detail:
+      Date.now() >= deadline
+        ? "Rex source session verification timed out"
+        : "Source session could not be confirmed",
+  };
 }

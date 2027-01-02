@@ -5,6 +5,11 @@ export interface RelayReceipt {
   guidance: string;
 }
 
+export interface RelayOutcome {
+  receipt: RelayReceipt;
+  ok: boolean;
+}
+
 export interface HandoffReceipt {
   status: "dispatched" | "unreachable" | "ambiguous" | "unavailable" | "denied" | "failed";
   target: string | null;
@@ -23,16 +28,22 @@ export function relayReceipt(
   detail: string,
   block: string | null = null,
   recovery: "manual" | "existing" | "unknown" | "ledger" = "manual",
-): RelayReceipt {
+): RelayOutcome {
   const ready = safeTaskId(task) ? "$ready " + task : "$ready <task-id>";
   const guidance = {
-    manual: "Keep the old session open and run " + ready + " in a new main session.",
+    manual:
+      "No pane was created. Retry the current relay sequence after resolving the issue, or keep the old session open and run " +
+      ready +
+      " in a new main session.",
     existing: "Use the already created new session. Keep the old session until ready.",
     unknown:
       "First check whether a new pane exists. If none exists, manually run " + ready + " in a new session.",
     ledger: "Check the current ledger relay witness before running " + ready + " manually.",
   }[recovery];
-  return { status, relay_seq: seq, block_id: block, guidance: detail + ". " + guidance };
+  return {
+    receipt: { status, relay_seq: seq, block_id: block, guidance: detail + ". " + guidance },
+    ok: status === "spawned" || (status === "skipped" && recovery === "existing"),
+  };
 }
 
 export function handoffReceipt(

@@ -8,7 +8,6 @@ import { type RelayOptions, spawnRelay } from "../../rex/relay-automation";
 import { withLedger } from "./command-context";
 
 export { automationRoot, relayReceipt, handoffReceipt };
-export { relaySucceeded } from "../../rex/relay-automation";
 
 /** Bind the shared Rex consumer to the ledger's current relay witness, optionally pinning the commit. */
 export function consumeRelay(

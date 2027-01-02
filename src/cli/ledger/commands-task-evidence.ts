@@ -159,9 +159,9 @@ every changed path, including both sides of a rename.`,
         if (!taskId) throw new Error("Expected task ID");
         const { recordRelay } = await import("../../ledger/relay/relay");
         const result = recordRelay(db, taskId, options);
-        const spawn = automation.consumeRelay(db, root, taskId, options, result.seq);
+        const { receipt: spawn, ok } = automation.consumeRelay(db, root, taskId, options, result.seq);
         console.log(JSON.stringify({ ...result, guidance: spawn.guidance, spawn }, null, 2));
-        if (!automation.relaySucceeded(spawn)) process.exitCode = 1;
+        if (!ok) process.exitCode = 1;
       });
     });
 

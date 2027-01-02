@@ -45,10 +45,10 @@ export function registerRexCommands(program: Command) {
     .option("--json", "Print a single JSON receipt")
     .allowExcessArguments(false)
     .action(async (task, options) => {
-      const { independentRelay, relaySucceeded } = await import("../cli/ledger/rex-automation");
-      const result = await independentRelay(task, options);
-      console.log(JSON.stringify(result, null, options.json ? undefined : 2));
-      if (!relaySucceeded(result)) process.exitCode = 1;
+      const { independentRelay } = await import("../cli/ledger/rex-automation");
+      const { receipt, ok } = await independentRelay(task, options);
+      console.log(JSON.stringify(receipt, null, options.json ? undefined : 2));
+      if (!ok) process.exitCode = 1;
     });
   preserveOptionValueSyntax(rex.command("handoff <task_id>"), true)
     .description("Submit the current handoff witness to one live Rex session")
