@@ -132,21 +132,37 @@ forge rex sessions --dir /path/to/workspace --json
 
 订单筛选的服务实现结束后，主会话可以登记接力并在独立的新会话中继续页面联调。发布或父会话需要接收已经移交的成果时，也可以向一个明确的会话传递见证。两种操作均先依账本确认事实，再尝试 Rex 动作。
 
+接力有两种入口，按场景二选一。需要同时登记和派生时执行以下命令。
+
 ```sh
 forge ledger relay order-filter --summary "服务端筛选已完成" --next "页面联调" --spawn --json
+```
+
+如果希望先独立登记，再派生新会话，则执行以下两步。已有当前有效的接力记录时，只需执行第二步。
+
+```sh
+forge ledger relay order-filter --summary "服务端筛选已完成" --next "页面联调"
 forge rex relay order-filter --layout tab --json
 ```
 
-第一条先提交接力再派生，若已单独登记接力，可使用第二条消费当前有效接力。同一序号不会重复创建。默认 `--layout split` 新建分屏，`tab` 对应同一 Rex session 中独立 window，可用 `--focus` 请求焦点。新 Codex 主会话在规范工作台根启动，仅带字面指令 `$ready order-filter`，由 SessionStart 正常登记和命名。
+同一序号不会重复创建。默认 `--layout split` 新建分屏，`tab` 对应同一 Rex session 中独立 window，可用 `--focus` 请求焦点。新 Codex 主会话在规范工作台根启动，仅带字面指令 `$ready order-filter`，由 SessionStart 正常登记和命名。
 
 回执的 `status`、`relay_seq`、`block_id`、`guidance` 表示实际动作及恢复指引，组合命令在账本回执中追加 `spawn`。只有新窗格与对应新会话已就绪才返回 `spawned`，无需等后续任务完成。`skipped` 表示重复或见证无效，`unavailable` 表示环境或 CLI 不可用，`failed` 表示动作或就绪失败。结果不确定时先核对可能已创建的窗格，明确未创建才可安全重试，也可手工启动新会话执行 `$ready order-filter`。
 
+移交通知同样有两种入口，二选一即可。重复调用通知会再次尝试投递，同一有效见证与可达目标可能再次收到消息。尚未登记移交时，可同时登记并通知。
+
 ```sh
 forge ledger handoff order-filter --notify-session "$TARGET" --json
+```
+
+如果希望先单独登记移交，再通知目标，则执行以下两步。已有当前有效的移交见证时，只需执行第二步。
+
+```sh
+forge ledger handoff order-filter
 forge rex handoff order-filter --to "$TARGET" --note "服务端与页面验收已结束" --json
 ```
 
-第一条先登记移交并通知，若已单独登记移交，可选择第二条投递。通知使用当前 HANDED_OFF 见证中的任务、分支、已验 HEAD、PR 和 Ledger-Tip，`--note` 仅补充事实。接收会话须自行核验见证，再按原有权限处理发布或吸收。目标使用 `forge rex sessions --json` 查到的完整会话名、session ID 或 block ID，必须唯一且属于同一规范工作台，不能指向当前会话或当前窗格。投递前检查窗格存活及登记的前台 Codex 进程身份，发送文本和提交前再次核验目标与见证。
+通知使用当前 HANDED_OFF 见证中的任务、分支、已验 HEAD、PR 和 Ledger-Tip，`--note` 仅补充事实。接收会话须自行核验见证，再按原有权限处理发布或吸收。目标使用 `forge rex sessions --json` 查到的完整会话名、session ID 或 block ID，必须唯一且属于同一规范工作台，不能指向当前会话或当前窗格。投递前检查窗格存活及登记的前台 Codex 进程身份，发送文本和提交前再次核验目标与见证。
 
 下表是移交对象的状态，组合命令在原账本回执中追加 `notification`，包含 `status`、`target`、`detail`、`guidance`。`dispatched` 代表已提交文本，接收者处理结果需独立核验。
 
