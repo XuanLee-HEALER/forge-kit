@@ -159,18 +159,10 @@ ${probe}`;
        appendFileSync(${JSON.stringify(trace)}, JSON.stringify({ role, sha: ${JSON.stringify(sha)}, pid: process.pid }) + "\\n");
        await Bun.sleep(30_000);`,
     );
-    writeFileSync(
-      join(s.bin, "git"),
-      `#!/bin/sh
-if [ "$FORGE_VERIFY_ACTIVE_SHA" = ${Bun.$.escape(sha)} ]; then
-  for arg do
-    if [ "$arg" = "--template=" ]; then exec bun ${Bun.$.escape(blocker)}; fi
-  done
-fi
-exec ${Bun.$.escape(git)} "$@"
-`,
-      { mode: 0o755 },
-    );
+    // Keep the executable static and bind each sandbox via data beside its shim symlink.
+    // Isolated verification filters environment variables, but preserves the fixture PATH.
+    writeFileSync(join(s.bin, "checkout-git-shim.data"), `${sha}\n${git}\n`, { mode: 0o600 });
+    symlinkSync(join(kit, "tests/fixtures/checkout-git-shim.sh"), join(s.bin, "git"));
   }
   const git = (cwd: string, ...args: string[]) => s.git(cwd, ...args).trim();
   const call = (...args: string[]) => s.run([bootstrap, ...args]);
