@@ -760,3 +760,109 @@ test("A09/T11 release version, protected files and public documentation agree wi
   );
   expect(cli).toMatch(/(?:省略|不指定|未指定)[^。]*(?:全任务|整个任务)[^。]*评审/);
 });
+
+test("T11 the Rex continuation release records both implementation phases and keeps the public book complete", () => {
+  const changelog = read("CHANGELOG.md");
+  const release = changelog.split(/^## /m).find((part) => part.startsWith("[0.13.36]\n"));
+  expect(release).toBeDefined();
+  expect(changelog.match(/^## \[0\.13\.36\]$/gm)).toHaveLength(1);
+  for (const concept of [
+    /(?:five|五)[ -]?(?:dimension|维)/i,
+    /(?:specification|spec|规格)/i,
+    /(?:security|安全)/i,
+    /(?:relay|接力)/i,
+    /(?:handoff|移交)/i,
+    /(?:book|文档|手册)/i,
+  ])
+    expect(release).toMatch(concept);
+  expect(readFileSync(join(kit, "core/AGENTS.md")).length).toBeLessThan(8000);
+
+  const chapters: [string, RegExp[]][] = [
+    [
+      "02-workflow/spec-and-freeze.md",
+      [
+        /纵向[^。]*(?:追溯|映射)/,
+        /横向[^。]*(?:对拍|对照)/,
+        /技术设计[^。]*正确性[^。]*性能[^。]*兼容性[^。]*简单性/,
+        /(?:共用|共享)[^。]*权限[^。]*查询逻辑/,
+        /(?:不变量|状态序列)[^。]*测试/,
+        /Live Contract First/i,
+        /可判定/,
+        /(?:四类|四种|四路)/,
+        /安全[^。]*(?:左移|提前)/,
+      ],
+    ],
+    [
+      "02-workflow/phases-subtasks-memory.md",
+      [
+        /(?:序号|relay_seq)[^。]*(?:一次|防重|重复)/,
+        /\$ready/,
+        /(?:不确定|未知)[^。]*(?:禁止|不得)[^。]*(?:重发|重复)/,
+      ],
+    ],
+    [
+      "02-workflow/review-and-security.md",
+      [
+        /(?:同一|同源)[^。]*security-rubric/,
+        /规格阶段[^。]*终检/,
+        /(?:独立|终检)[^。]*(?:冻结|承诺)/,
+        /(?:漂移|偏离)/,
+      ],
+    ],
+    [
+      "02-workflow/delivery-and-guard.md",
+      [
+        /--notify-session/,
+        /(?:人工|审批)[^。]*(?:隔离|不得|不能|禁止|不会)[^。]*(?:转交|传递|授权|见证|审批|指令)/,
+        /(?:不确定|不明)[^。]*(?:先|核对|核验)/,
+        /(?:手工|人工)[^。]*(?:核对|恢复|启动)/,
+      ],
+    ],
+    [
+      "03-control-plane/rex.md",
+      [
+        /forge rex relay/,
+        /forge rex handoff/,
+        /--layout/,
+        /--focus/,
+        /(?:唯一|完整)[^。]*(?:会话|目标)/,
+        /(?:前台|存活)[^。]*Codex/i,
+        /(?:载荷|文本)[^。]*人工[^。]*(?:批准|审批)[^。]*撤销[^。]*豁免[^。]*拒绝[^。]*(?:不向|不得)[^。]*(?:内容|按键)/,
+        /(?:不确定|不明)[^。]*(?:先|核对|核验)/,
+        /(?:手工|人工)[^。]*(?:核对|恢复|启动)/,
+      ],
+    ],
+    [
+      "99-appendix/cli-and-troubleshooting.md",
+      [
+        /forge ledger relay/,
+        /forge rex relay/,
+        /forge ledger handoff/,
+        /forge rex handoff/,
+        /--spawn/,
+        /--notify-session/,
+      ],
+    ],
+  ];
+  for (const [path, requirements] of chapters) {
+    const body = read("docs/src/" + path);
+    for (const requirement of requirements)
+      expect(body, path + " " + requirement.source).toMatch(requirement);
+  }
+  for (const [path, operation] of [
+    ["feature", /(?:--spawn|rex relay)/],
+    ["ready", /(?:--spawn|rex relay|\$ready)/],
+    ["ship", /(?:--notify-session|rex handoff)/],
+  ] as const) {
+    const skill = read("core/.agents/skills/" + path + "/SKILL.md");
+    expect(skill).toMatch(operation);
+    expect(skill).toMatch(/(?:核验|核对|确认|恢复)/);
+    expect(skill).toMatch(/(?:审批|授权)/);
+  }
+  // Source-book checks intentionally use synthetic shape checks for personal absolute paths.
+  for (const [path, body] of bookPages()) {
+    expect(body, path).not.toMatch(
+      /(?:\/Users\/|\/home\/)(?!(?:example|fixture|user|username)\/)[A-Za-z0-9._-]+\//,
+    );
+  }
+});
