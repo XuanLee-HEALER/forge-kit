@@ -309,14 +309,14 @@ test("A06 validates actual links, including encoded anchors, while ignoring exam
 
 const bannedTerms = ["技能", "阶段签收", "签收链", "活动阶段", "物化"];
 const concreteVersion =
-  /(?<![\d.])v?\d+\.\d+\.\d+(?!\d|\.\d)|(?:Codex|ForgeKit|Bun|mdBook|版本)\s+v?\d+\.\d+(?:\+|\b)/gi;
+  /(?<![\d.])v?\d+\.\d+\.\d+(?!\d|\.\d)|(?:Codex|ForgeKit|Bun|mdBook|React|Tailwind CSS|Base UI|TypeScript|版本)[\s：:`]+v?\d+(?:\.\d+)*(?:\+|\b)/gi;
 function contentProblems(page: string, text: string) {
   const problems = bannedTerms.filter((term) => text.includes(term));
   const withoutBaseline = page === "README.md" ? text.replace(`v${currentVersion}`, "") : text;
   if (withoutBaseline.match(concreteVersion)) problems.push("version");
   // Full object IDs and abbreviated hexadecimal IDs in Git or commit context.
   const commitContext =
-    /(?:commit|提交|基线|HEAD|git (?:show|checkout|reset|diff|log|switch|rev-parse|cherry-pick))[^\n。]{0,40}?[\` ]([a-f0-9]{7,40})(?![a-f0-9])/gi;
+    /(?:commit|提交|基线|HEAD|源码版本|git (?:show|checkout|reset|diff|log|switch|rev-parse|cherry-pick|revert|merge|rebase))[^\n。]{0,40}?[\s`：:（(]([a-f0-9]{7,40})(?![a-z0-9])/gi;
   if (
     text
       .split(/\n|。/)
@@ -339,12 +339,28 @@ test("A07 Book contains no stale terminology, concrete versions outside the fore
 
 test("A07 rejects each forbidden term, new and old versions, and commit IDs without mistaking placeholders and counts", () => {
   for (const term of bannedTerms) expect(contentProblems("SUMMARY.md", term)).toContain(term);
-  for (const version of ["v0.13.34", "v9.8.7", "版本 1.2.3", "v9.8.7.", "Codex 0.180+"])
+  for (const version of [
+    "v0.13.34",
+    "v9.8.7",
+    "版本 1.2.3",
+    "v9.8.7.",
+    "Codex 0.180+",
+    "React 19、Tailwind CSS 4",
+    "Tailwind CSS 4",
+  ])
     expect(contentProblems("next.md", version)).toContain("version");
-  for (const sample of ["提交 `abc1234`", "git show abc1234", "ab1234cd".repeat(5)])
+  for (const sample of [
+    "提交 `abc1234`",
+    "提交：abc1234",
+    "源码版本 `2dcba483`",
+    "git show abc1234",
+    "git revert abc1234",
+    "ab1234cd".repeat(5),
+  ])
     expect(contentProblems("README.md", sample)).toContain("commit SHA");
   expect(contentProblems("next.md", "latest <version> 127.0.0.1 200 477ms SHA-256 ab12")).toEqual([]);
   expect(contentProblems("next.md", `文件摘要 ${"ab1234cd".repeat(5)}`)).toEqual([]);
+  expect(contentProblems("next.md", "文件摘要 abc1234，计数 1234567，React 与 Tailwind CSS")).toEqual([]);
 });
 
 // Check a relationship in the book and exercise the same assertion on independently worded
@@ -375,7 +391,6 @@ test("B01 Book explains installation, quick start, and current development guida
   for (const item of ["FORGE_BIN_DIR", "FORGE_KIT_ROOT", "kit_version", "kit_root"])
     expect(installation).toContain(item);
   const verifyGuide = read("docs/src/02-workflow/causal-verification.md");
-  const acceptance = read("docs/src/02-workflow/incremental-acceptance.md");
   expect(verifyGuide).toContain("DAG");
   expectSemantic(
     verifyGuide,
@@ -384,21 +399,34 @@ test("B01 Book explains installation, quick start, and current development guida
     "下游阶段排列在上游阶段之前。",
   );
   expect(verifyGuide).toMatch(/depends_on: \[\w+\]/);
-  expect(verifyGuide).toMatch(/(?:默认|fail_fast[^。]*false)[^。]*(?:继续|其余|其他)[^。]*(?:执行|运行)/);
+  const serial =
+    /(?:默认|fail_fast[^。]*false)[^。]*(?:继续串行(?:执行|运行)|(?:继续|其余|其他)[^。]*(?:按顺序|依次)(?:执行|运行))/;
+  expectSemantic(verifyGuide, serial, "默认其余阶段继续依次运行。", "默认其他阶段继续并行运行。");
+  expect(verifyGuide.replace("继续串行", "继续并行")).not.toMatch(serial);
   expectSemantic(
     verifyGuide,
     /未豁免[^。；]*失败[^。]*(?:整轮|整次|整体验证|验证结果)[^。]*失败/,
     "存在未豁免的失败，则整体验证以失败结束。",
     "存在未豁免的失败，验证结果仍然成功。",
   );
+  const override =
+    /(?:仓级|仓库)[^。；]*false[^。；]*(?:(?<!不)可覆盖|(?<!不)能够覆盖|(?<!不)优先于)[^。；]*(?:全局|默认)[^。；]*true/;
   expectSemantic(
     verifyGuide,
-    /(?:仓级|仓库)[^。]*false[^。]*(?:覆盖|优先于)[^。]*(?:全局|默认)[^。]*true/,
+    override,
     "仓库配置为 false 时优先于全局的 true。",
     "仓库配置为 false 时仍以全局 true 为准。",
   );
-  for (const field of ["selected_stages", "skipped_stages", "blocked_stages", "meta.stages"])
-    expect(verifyGuide + acceptance).toContain(field);
+  expect(verifyGuide.replace("可覆盖全局", "不能覆盖全局")).not.toMatch(override);
+  const receiptFields =
+    /meta\.selected_stages[^。]*skipped_stages[^。]*blocked_stages[^。]*meta\.stages[^。]*分别[^。]*(?:选择|选中)[^。]*跳过[^。]*受阻[^。]*结果/;
+  expectSemantic(
+    verifyGuide,
+    receiptFields,
+    "meta.selected_stages、skipped_stages、blocked_stages、meta.stages 分别记录选中、跳过、受阻及执行结果。",
+    "meta.selected_stages、skipped_stages、blocked_stages、meta.stages 分别记录选中、受阻、跳过及执行结果。",
+  );
+  expect(verifyGuide.replace("选择、跳过、受阻和结果", "选择、受阻、跳过和结果")).not.toMatch(receiptFields);
   const instanceGuide = read("docs/src/03-control-plane/workbench-and-config.md");
   expect(instanceGuide).toContain("depends_on: [staticCheck]");
   expect(instanceGuide).toContain("fail_fast: false");
@@ -693,6 +721,30 @@ test("A09/T11 release version, protected files and public documentation agree wi
   );
   expect(phases).toMatch(/(?:新提交|后续提交|新增提交)[^。]*(?:补齐|补足|补充)[^。]*评审覆盖/);
   const acceptance = read("docs/src/02-workflow/incremental-acceptance.md");
+  expectSemantic(
+    acceptance,
+    /跨提交[^。]*(?:限于|仅限于|仅在)[^。]*(?:同一冻结轮|同冻结轮)/,
+    "跨提交阶段继承仅在同一冻结轮内有效。",
+    "跨提交阶段继承可跨越冻结轮。",
+  );
+  const refreeze =
+    /(?:重新冻结|重冻)[^。]*仅(?:在|当)[^。]*(?:(?<!不)同 HEAD|HEAD 相同|HEAD 一致)[^。]*且[^。]*挂载[^。]*基线[^。]*清单[^。]*策略[^。]*执行[^。]*夹具[^。]*一致[^。]*允许跨冻结[^。]*继承/;
+  expectSemantic(
+    acceptance,
+    refreeze,
+    "重冻后仅当 HEAD 相同且挂载、基线、清单、策略、执行与夹具证明一致时，允许跨冻结阶段继承。",
+    "重冻后仅当 HEAD 不同且挂载、基线、清单、策略、执行与夹具证明一致时，允许跨冻结阶段继承。",
+  );
+  expect(acceptance.replace("同 HEAD", "不同 HEAD")).not.toMatch(refreeze);
+  expect(acceptance.replace("执行证明与夹具等条件", "执行证明等条件")).not.toMatch(refreeze);
+  const changedHead = /(?:换 HEAD|HEAD 变化)[^。]*(?:失去|不再具备)[^。]*跨冻结[^。]*继承资格/;
+  expect(acceptance.replace("换 HEAD 后便失去", "换 HEAD 后仍保有")).not.toMatch(changedHead);
+  expectSemantic(
+    acceptance,
+    changedHead,
+    "HEAD 变化会使候选不再具备跨冻结阶段继承资格。",
+    "HEAD 变化仍具备跨冻结阶段继承资格。",
+  );
   expect(verify + acceptance).toMatch(/清理[^。]*(?:不得|不应|不能)[^。]*超过[^。]*验收/);
   expectSemantic(
     verify + acceptance,
