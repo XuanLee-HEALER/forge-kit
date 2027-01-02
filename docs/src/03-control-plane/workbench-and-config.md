@@ -135,7 +135,7 @@ extensions:
       prepend: .workbench/skill-addenda/review.md
 ```
 
-`kit-lock.json` 的 `managed_files` 逐路径记录 SHA-256，重复同步相同输入会保留文件内容和摘要。核心 `pr-triage` 的 `references/triage-playbook.md` 随 `SKILL.md` 安装。通过 `forge instance show skill pr-triage --json` 核实描述、正文、路径和来源，再沿正文中的相对路径读取资源。
+`kit-lock.json` 的 `managed_files` 逐路径记录 SHA-256，重复同步相同输入会保留文件内容和摘要。核心 `pr-triage` 的 `references/triage-playbook.md` 随 `SKILL.md` 安装，缺少该手册时同步会补入该资源。通过 `forge instance show skill pr-triage --json` 核实描述、正文、路径和来源，再沿正文中的相对路径读取资源。
 
 ## 按需活地图（Scanner 与卡片探针）
 
