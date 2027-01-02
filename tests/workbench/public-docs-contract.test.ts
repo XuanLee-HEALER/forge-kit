@@ -866,3 +866,24 @@ test("T11 the Rex continuation release records both implementation phases and ke
     );
   }
 });
+
+test("T07/T08 bounded ownership probe release and standard verification reuse guidance remain documented", () => {
+  const changelog = read("CHANGELOG.md");
+  expect(changelog.match(/^## \[0\.13\.37\]$/gm)).toHaveLength(1);
+  const release = changelog.split(/^## /m).find((part) => part.startsWith("[0.13.37]\n"))!;
+  for (const requirement of [/lsof/i, /soft descriptor limit/i, /ownership/i, /stdin/i, /reuse/i])
+    expect(release).toMatch(requirement);
+  const verify = read("core/.agents/skills/verify/SKILL.md");
+  const reuse = verify.match(/同一候选或增量小修复验[^。]*。[^。]*。/)?.[0] ?? "";
+  for (const requirement of [
+    /同一候选/,
+    /增量小修复验/,
+    /`bw-` 获批后/,
+    /单阶段修复后/,
+    /默认执行 `forge verify --task "\$TASK" --repo "\$REPO" --mode all`/,
+    /按标准规则复用/,
+    /仅操作者明确要求禁复用重跑或排查缓存失效缺陷时可传 `--no-reuse`/,
+  ])
+    expect(reuse).toMatch(requirement);
+  expect(reuse.match(/--no-reuse/g)).toHaveLength(1);
+});

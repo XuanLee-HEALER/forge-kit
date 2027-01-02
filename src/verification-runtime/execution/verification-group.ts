@@ -1,8 +1,9 @@
 // This process starts a new group before launching the command. It owns its
 // PGID through pipe draining, even after the command's former PID is reused.
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, fstatSync, lstatSync, openSync } from "node:fs";
+import { closeSync, fstatSync, openSync } from "node:fs";
 
+import { inputHolders } from "./verification-input-holders";
 import { verificationExecutable, type VerificationLaunch } from "./verification-launch";
 
 type Member = { pid: number; parent: number; group: number; uid: number; identity: string };
@@ -64,28 +65,6 @@ function signalNestedGroups(members: Iterable<Member>, kind: NodeJS.Signals) {
   const groups = new Set<number>();
   for (const { group } of members) if (group > 0 && group !== process.pid) groups.add(group);
   for (const group of groups) signal(-group, kind);
-}
-
-function matchesInput(stats: { dev: number; ino: number } | undefined, witness: Input) {
-  return stats?.dev === witness.dev && stats.ino === witness.ino;
-}
-
-function inputHolders(witness: Input, candidates: Member[]) {
-  const lsof = Bun.which("lsof", { PATH: "/usr/sbin:/usr/bin:/sbin:/bin" });
-  if (!lsof) return [];
-  try {
-    if (!matchesInput(lstatSync(witness.path, { throwIfNoEntry: false }), witness)) return [];
-    const result = spawnSync(lsof, ["-nP", "-a", "-d", "0", "-t", "--", witness.path], {
-      timeout: 1_000,
-      encoding: "utf8",
-    });
-    if (result.status !== 0 || !matchesInput(lstatSync(witness.path, { throwIfNoEntry: false }), witness))
-      return [];
-    const pids = new Set(result.stdout.trim().split("\n").map(Number));
-    return candidates.filter(({ pid }) => pids.has(pid));
-  } catch {
-    return [];
-  }
 }
 
 function signalReparentedWriters(
