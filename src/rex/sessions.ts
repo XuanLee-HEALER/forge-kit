@@ -6,7 +6,7 @@ import { loadWorkbenchConfig } from "../workbench/config";
 import { isSessionId } from "./id";
 import { privateDataDir, readPrivateFile, withPrivateLock } from "./private-data";
 import { localRexServer, parseRexObject, runRex } from "./process";
-import { type ProcessIdentity, sourceCodexAncestry } from "./process-identity";
+import { type ProcessIdentity, sameProcess, sourceCodexAncestry } from "./process-identity";
 import {
   chooseSessionTarget,
   collectProgramStatus,
@@ -166,9 +166,17 @@ export function registerSession(workbenchRoot: string, input: CodexHookInput): S
     const targetRoot = ancestry.daemon || terminal ? root : null;
     const automation = terminal ? { directChild: true } : undefined;
     if (target && !confirmTarget(target, targetRoot, deadline, automation)) target = null;
-    // Keep the approval exclusion across incomplete or daemon refreshes until strict direct ancestry is proven.
+    // A verified legacy resume may replace the restricted identity; incomplete refreshes retain the exclusion.
+    const daemonResume =
+      ancestry.daemon &&
+      input.source === "resume" &&
+      previous?.workbench_root === root &&
+      previous.process &&
+      target &&
+      !sameProcess(previous.process, target.identity);
     const automationOnly =
-      Boolean(target && terminal) || (previous?.automation_only === true && !(target && direct));
+      Boolean(target && terminal) ||
+      (previous?.automation_only === true && !(target && direct) && !daemonResume);
     const record: SessionRecord = {
       name: previous?.name ?? prefix + String(max + 1).padStart(2, "0"),
       session_id: sessionId,
