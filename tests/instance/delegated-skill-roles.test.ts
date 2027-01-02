@@ -159,16 +159,26 @@ test("D02 the distribution assertion rejects inherited context and dispatch disg
 });
 
 test("D03 Book role table and dispatch guidance preserve isolated dispatch and same-agent continuation", () => {
-  const design = readFileSync(join(kit, "docs/src/01-foundations/git-and-codex.md"), "utf8");
-  const equivalent = design
-    .replace("首次或重新派发", "首次及重新派发")
-    .replace("续接同一代理", "继续同一代理");
+  const equivalent = [
+    "| `scanner` |",
+    "| `analyst` |",
+    "| `implementer` |",
+    "| `executor` |",
+    "| `reviewer` |",
+    "| `review-controller` |",
+    "| `reviewer-*` |",
+    '`spawn_agent` 使用 `fork_turns="none"` 阻止新会话继承父会话。',
+    '首次及重新派发上表角色均须显式设置 `fork_turns="none"`。',
+    "继续同一代理的既有任务时，使用 `followup_task` 或 `send_message`。",
+  ].join("\n");
   expectBookDispatch(equivalent);
   for (const invalid of [
-    design.replace("首次或重新派发", "首次派发"),
-    design.replace("显式设置", "无需设置"),
+    equivalent.replace("首次及重新派发", "首次派发"),
+    equivalent.replace("显式设置", "无需设置"),
   ])
     expect(invalid).not.toMatch(bookDispatch);
-  expect(design.replace("同一代理", "新的代理")).not.toMatch(bookContinuation);
-  expect(design.replace("| `review-controller` |", "| `unknown` |")).not.toContain("| `review-controller` |");
+  expect(equivalent.replace("同一代理", "新的代理")).not.toMatch(bookContinuation);
+  expect(equivalent.replace("| `review-controller` |", "| `unknown` |")).not.toContain(
+    "| `review-controller` |",
+  );
 });

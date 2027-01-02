@@ -402,7 +402,7 @@ test("B01 Book explains installation, quick start, and current development guida
   const serial =
     /(?:默认|fail_fast[^。]*false)[^。]*(?:继续串行(?:执行|运行)|(?:继续|其余|其他)[^。]*(?:按顺序|依次)(?:执行|运行))/;
   expectSemantic(verifyGuide, serial, "默认其余阶段继续依次运行。", "默认其他阶段继续并行运行。");
-  expect(verifyGuide.replace("继续串行", "继续并行")).not.toMatch(serial);
+  expect("默认继续并行执行其他阶段。").not.toMatch(serial);
   expectSemantic(
     verifyGuide,
     /未豁免[^。；]*失败[^。]*(?:整轮|整次|整体验证|验证结果)[^。]*失败/,
@@ -417,7 +417,7 @@ test("B01 Book explains installation, quick start, and current development guida
     "仓库配置为 false 时优先于全局的 true。",
     "仓库配置为 false 时仍以全局 true 为准。",
   );
-  expect(verifyGuide.replace("可覆盖全局", "不能覆盖全局")).not.toMatch(override);
+  expect("仓级显式 false 不能覆盖全局 true。").not.toMatch(override);
   const receiptFields =
     /meta\.selected_stages[^。]*skipped_stages[^。]*blocked_stages[^。]*meta\.stages[^。]*分别[^。]*(?:选择|选中)[^。]*跳过[^。]*受阻[^。]*结果/;
   expectSemantic(
@@ -426,7 +426,9 @@ test("B01 Book explains installation, quick start, and current development guida
     "meta.selected_stages、skipped_stages、blocked_stages、meta.stages 分别记录选中、跳过、受阻及执行结果。",
     "meta.selected_stages、skipped_stages、blocked_stages、meta.stages 分别记录选中、受阻、跳过及执行结果。",
   );
-  expect(verifyGuide.replace("选择、跳过、受阻和结果", "选择、受阻、跳过和结果")).not.toMatch(receiptFields);
+  expect(
+    "meta.selected_stages、skipped_stages、blocked_stages 及 meta.stages 分别呈现选择、受阻、跳过和结果。",
+  ).not.toMatch(receiptFields);
   const instanceGuide = read("docs/src/03-control-plane/workbench-and-config.md");
   expect(instanceGuide).toContain("depends_on: [staticCheck]");
   expect(instanceGuide).toContain("fail_fast: false");
@@ -735,10 +737,14 @@ test("A09/T11 release version, protected files and public documentation agree wi
     "重冻后仅当 HEAD 相同且挂载、基线、清单、策略、执行与夹具证明一致时，允许跨冻结阶段继承。",
     "重冻后仅当 HEAD 不同且挂载、基线、清单、策略、执行与夹具证明一致时，允许跨冻结阶段继承。",
   );
-  expect(acceptance.replace("同 HEAD", "不同 HEAD")).not.toMatch(refreeze);
-  expect(acceptance.replace("执行证明与夹具等条件", "执行证明等条件")).not.toMatch(refreeze);
+  expect(
+    "重新冻结时，仅在不同 HEAD 且挂载、基线、变更清单、策略、执行证明与夹具等条件一致时，允许跨冻结逐阶段继承。",
+  ).not.toMatch(refreeze);
+  expect(
+    "重新冻结时，仅在同 HEAD 且挂载、基线、变更清单、策略、执行证明等条件一致时，允许跨冻结逐阶段继承。",
+  ).not.toMatch(refreeze);
   const changedHead = /(?:换 HEAD|HEAD 变化)[^。]*(?:失去|不再具备)[^。]*跨冻结[^。]*继承资格/;
-  expect(acceptance.replace("换 HEAD 后便失去", "换 HEAD 后仍保有")).not.toMatch(changedHead);
+  expect("换 HEAD 后仍保有这条跨冻结继承资格。").not.toMatch(changedHead);
   expectSemantic(
     acceptance,
     changedHead,
