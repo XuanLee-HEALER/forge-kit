@@ -1,6 +1,6 @@
 # 附录 A：CLI 速查与常见排障
 
-排障先定位入口、工作台及候选提交，再区分参数、业务规则与环境错误。自动化分别保存退出状态、stdout 和脱敏 stderr。
+任务出现异常时，应先确定是哪一个命令、工作台和候选提交，再定位参数、业务规则或环境错误。自动化分别保存退出状态、stdout 和脱敏 stderr，以便复现判断并保留实际结果。本附录按常见操作场景提供查询入口。
 
 ## 查看命令与参数
 
@@ -22,7 +22,7 @@ forge verify --help
 | --- | --- |
 | `forge init <dir>` | 初始化工作台 |
 | `forge add-repo <repo-path>` | 登记现有 repo，可用 `--workbench <dir>` 指定工作台 |
-| `forge skill status --json` | 检查全局 Codex Skill |
+| `forge skill status --json` | 检查全局 Codex skill |
 | `forge sync [dir]` | 更新受管资产，`--no-ui-register` 跳过自动登记 |
 | `forge doctor [dir] --json` | 检查配置、安装和账本 |
 | `forge instance list --json` | 查看实例配置项及来源 |
@@ -48,7 +48,7 @@ forge verify --help
 
 ## 交付显示证据缺口
 
-在目标工作台设置 `TASK` 为任务 ID、`REPO` 为登记仓名（根仓用 `.`）。另设 `BRANCH` 为待查挂载分支，按仓与分支选择唯一挂载，逐挂载查询评审计划。
+在目标工作台设置 `TASK` 为任务 ID（例如 `order-filter`）、`REPO` 为登记仓名（根仓用 `.`）。另设 `BRANCH` 为待查挂载分支，按仓与分支选择唯一挂载，逐挂载查询评审计划。
 
 ```sh
 forge ledger readiness "$TASK" --json
@@ -60,7 +60,7 @@ forge ledger review-plan "$TASK" --repo "$REPO" --branch "$BRANCH" --json
 1. 查看 readiness 的 `ready`、`missing` 和 `bindings`。缺口退出码为 1，stdout 仍可含完整报告。
 2. 对照 `freeze_seq`、`required_evidence` 和候选 SHA。memory 的 `freshness` 表示证据绑定情况，`fresh` 仍须结合 `status` 判断通过与否。分支前进后重新确认版本。
 3. 查看 `verification_hints` 和 `advisories`。前者给出准备或隔离建议，后者可指出 diff 体积；二者独立于交付缺口。
-4. 已启用阶段的任务再查 `forge ledger phase status "$TASK" --json`。局部签收支持增量评审，但最终全量门槛要求执行 `forge verify --task "$TASK" --mode all`，省略 `--stage`。
+4. 已启用阶段的任务再查 `forge ledger phase status "$TASK" --json`。局部检查点支持增量评审，但最终全量门槛要求执行 `forge verify --task "$TASK" --mode all`，省略 `--stage`。
 5. 补齐缺失的当前候选证据后重新查询整体 readiness；子任务待处置时须先解决，单仓查询仍可能显示这类缺口。
 
 完整模式改承诺后按[规格与冻结](../02-workflow/spec-and-freeze.md)重新确认并冻结。多仓任务用 `forge ledger amend "$TASK" --scope requirement --repo "$REPO" --reason "本次获准的原因"` 限定范围，可重复 `--repo`。非法或未挂载的仓使整次修订失败，省略则影响全任务评审。迁移规格目录时声明 `--spec-dir <dir>`，并核对人工确认的目标和重冻目录。
@@ -112,7 +112,7 @@ forge instance show skill apply --json
 forge doctor . --json
 ```
 
-核对源码、实际安装版本、生效 Skill 的来源及 `.workbench/kit-lock.json`。已有实例可能还用旧版受管副本，私有覆写可改变有效正文。先确认定制归属，再按[自举维护](architecture-and-maintenance.md)和[工作台配置](../03-control-plane/workbench-and-config.md)执行同步。
+核对源码、实际安装版本、生效 skill 的来源及 `.workbench/kit-lock.json`。已有实例可能还用旧版受管副本，私有覆写可改变有效正文。先确认定制归属，再按[自举维护](architecture-and-maintenance.md)和[工作台配置](../03-control-plane/workbench-and-config.md)执行同步。
 
 压缩出现 `[STALE]` 时用 `forge ledger memory "$TASK" --json` 核对 `relay.stale_reasons`、冻结和实时 HEAD。缺少本地约定时查询 doctor 的压缩预算诊断，再核对 `AGENTS.local.md` 标记对。参见[阶段、子任务与记忆](../02-workflow/phases-subtasks-memory.md)。
 
@@ -142,7 +142,7 @@ forge rex sessions --json
 
 检查 `in_rex`、`managed`、`ask_attemptable`、`ask_available` 和 `reason`。共享 daemon 下需区分终端前台进程、工作台及 Codex 会话归属，自动拒绝代表该次问答结束。无法证明唯一目标时，回到受支持的本地问答或主会话审批入口。
 
-设置 `FORGE_REX_ASK=off` 可以禁用原生问答能力探测。在 Codex 0.180+ 共享 daemon 下，单窗格需要独立启动时使用 `FORGE_REX_ASK=off codex --no-daemon`，详见 [Rex](../03-control-plane/rex.md)。
+设置 `FORGE_REX_ASK=off` 可以禁用原生问答能力探测。在 Codex 共享 daemon 下，单窗格需要独立启动时使用 `FORGE_REX_ASK=off codex --no-daemon`，详见 [Rex](../03-control-plane/rex.md)。
 
 ## 共享分支发生漂移
 
@@ -160,7 +160,7 @@ forge git drift --repo "$REPO" --ours "$OURS" --target "$TARGET" --task "$TASK" 
 | `conflict_reverify` | 重验相关阶段 |
 | `not_ancestor` | 无法据此确认复用 |
 
-有效分析默认退出 0；`--strict` 只有 benign_drift 为 0，其余三档为 2。非法输入或分析失败退出 1。按[验证章](../02-workflow/causal-verification.md)核对候选回执，漂移结论本身不发布验证证据。
+有效分析默认退出 0；`--strict` 只有 benign_drift 为 0，其余三档为 2。非法输入或分析失败退出 1。按[验收章](../02-workflow/incremental-acceptance.md)核对候选回执，漂移结论本身不发布验证证据。
 
 ## 清理已结束任务
 
