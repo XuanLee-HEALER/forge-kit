@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.13.35]
+
+- Add repository-local development skills with an explicit synchronization command, keeping them separate from managed workbench assets and portable releases.
+- Revise the book around engineering questions and a continuous order-filtering example, including dedicated chapters on partitioned review and incremental acceptance.
+- Synchronize the source and kit versions and strengthen documentation and distribution contract checks.
+
 ## [0.13.34]
 
 - Reorganize the entire book around onboarding, workflow, control plane and maintenance, with a continuous case study and synchronized documentation contracts.
