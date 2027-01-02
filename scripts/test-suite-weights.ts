@@ -511,6 +511,7 @@ export const fileSeconds: Readonly<Record<string, number>> = {
   "tests/workbench/codex-doctor-trust.test.ts": 5,
   "tests/workbench/coldstart-hooks.test.ts": 1,
   "tests/workbench/default-engineering-standards.test.ts": 1,
+  "tests/workbench/dev-skills.test.ts": 4,
   "tests/workbench/distribution.test.ts": 4,
   "tests/workbench/docs-build.test.ts": 2,
   "tests/workbench/git-sweep.test.ts": 29,
