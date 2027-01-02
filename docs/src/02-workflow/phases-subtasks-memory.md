@@ -69,6 +69,6 @@ Relay 成功后才能关闭旧主会话，启动新会话执行 `$ready`。先�
 
 任务记忆同时标识证据结果与新鲜度，`fresh` 表示事实绑定无可见缺口，其结果仍可能是失败。旧版本的证据可能显示为 `stale`，尚未取得的证据显示为 `missing`，接手者应据此定位需要完成的工作。
 
-会话压缩后，Hook 会恢复工作台规则和当前任务记忆。输出空间有限时，简报仍以当前任务为中心，详细证据及本地约定需要重新读取。
+会话压缩后，Hook 会恢复工作台规则和当前任务记忆。普通启动及压缩恢复（`source=compact`）的 `SessionStart` 通过 `hookSpecificOutput.additionalContext` 注入相应上下文，独立的 `PostCompact` 则通过 `systemMessage` 输出恢复信息。输出空间有限时，简报仍以当前任务为中心，详细证据及本地约定需要重新读取。
 
 实现入口见 `src/ledger/phase/`、`absorb/`、`memory/`、`relay/relay-projection.ts` 及 `src/hooks/post-compact.ts`。
