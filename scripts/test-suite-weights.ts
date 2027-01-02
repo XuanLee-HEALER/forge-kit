@@ -522,6 +522,7 @@ export const fileSeconds: Readonly<Record<string, number>> = {
   "tests/workbench/public-docs-contract.test.ts": 1,
   "tests/workbench/release-ci-gate.test.ts": 24,
   "tests/workbench/released-readme.test.ts": 1,
+  "tests/workbench/spec-review-distribution.test.ts": 14,
   "tests/workbench/standalone-book.test.ts": 2,
   "tests/workbench/structure-check-host.test.ts": 3,
   "tests/workbench/structure-check.test.ts": 44,
