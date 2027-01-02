@@ -72,7 +72,7 @@ function checkBook(dist: string) {
   const root = join(dist, "docs");
   const index = readFileSync(join(root, "index.html"), "utf8");
   expect(index).toContain("ForgeKit：AI 时代的确定性开发工作流");
-  expect(readFileSync(join(root, observatory), "utf8")).toContain("11. Observatory 四层观测台与成本归因");
+  expect(readFileSync(join(root, observatory), "utf8")).toContain("13. Observatory 四层观测台与成本归因");
   const summary = readFileSync(join(kit, "docs/src/SUMMARY.md"), "utf8");
   for (const [, chapter] of summary.matchAll(/\]\(([^()]+)\.md\)/g)) {
     const rendered = readFileSync(
