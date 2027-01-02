@@ -18,6 +18,7 @@ copied_files = [
   ".codex/config.toml",
   ".agents/skills/feature/references/default-engineering-standards.md",
   ".agents/skills/review/references/risk-rubric.md",
+  ".agents/skills/review/references/spec-review-framework.md",
   ".agents/skills/review/references/security-rubric.md",
   ".agents/skills/review/references/api-doc-rubric.md",
 ]
