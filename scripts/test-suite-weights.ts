@@ -259,6 +259,7 @@ export const fileSeconds: Readonly<Record<string, number>> = {
   "tests/rex/session-disambiguation.test.ts": 93,
   "tests/rex/session-observation.test.ts": 1,
   "tests/rex/sessions.test.ts": 12,
+  "tests/rex/terminal-approval-isolation.test.ts": 20,
   "tests/rex/version-regression.test.ts": 53,
   "tests/rt/changes-identity.test.ts": 5,
   "tests/rt/changes.test.ts": 11,
