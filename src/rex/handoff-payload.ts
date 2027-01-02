@@ -5,13 +5,17 @@ import { redactSecrets } from "../shared/redact";
 function forbiddenDirective(text: string): boolean {
   const normalized = text.normalize("NFKC").replace(/\s+/gu, " ");
   return (
-    /(?:确认规格|批准规格|\b(?:confirm|approve) spec) +[a-z0-9._-]{3,80}/i.test(normalized) ||
-    /(?:批准|\bapprove) +(?:rb-[a-z0-9-]+|[br]w-\d{4}-[a-f0-9]{4})/i.test(normalized) ||
-    /(?:撤销|取消|作废|撤回|\b(?:revoke|cancel)(?=[ :])) *(?:(?:发版|执行|runbook|release) *)?[:：]? *rb-[a-z0-9-]+/i.test(
+    /(?:确认规格|批准规格|(?<![\p{L}\p{N}])(?:confirm|approve) spec) +[a-z0-9._-]{3,80}/iu.test(normalized) ||
+    /(?:批准|(?<![\p{L}\p{N}])approve) +(?:rb-[a-z0-9-]+|[br]w-\d{4}-[a-f0-9]{4})/iu.test(normalized) ||
+    /(?:撤销|取消|作废|撤回|(?<![\p{L}\p{N}])(?:revoke|cancel)(?=[ :])) *(?:(?:发版|执行|runbook|release) *)?[:：]? *rb-[a-z0-9-]+/iu.test(
       normalized,
     ) ||
-    /(?:快轨批准|快轨撤销|\bfast-track (?:approve|revoke)) +ft-\d+-[a-f0-9]+/i.test(normalized) ||
-    /(?:进入应急模式|撤销应急模式|\benter break-glass) +bg-\d{4}-[a-f0-9]{4}/i.test(normalized)
+    /(?:快轨批准|快轨撤销|(?<![\p{L}\p{N}])fast-track (?:approve|revoke)) +ft-\d+-[a-f0-9]+/iu.test(
+      normalized,
+    ) ||
+    /(?:进入应急模式|撤销应急模式|(?<![\p{L}\p{N}])enter break-glass) +bg-\d{4}-[a-f0-9]{4}/iu.test(
+      normalized,
+    )
   );
 }
 

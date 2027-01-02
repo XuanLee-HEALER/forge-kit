@@ -1,4 +1,5 @@
 import { type Command, Option } from "commander";
+import { preserveOptionValueSyntax } from "../cli-base/cli-options";
 import { registerBinding } from "./binding";
 import { registerNavigation } from "./navigation";
 import { registerPending } from "./pending-cli";
@@ -35,8 +36,7 @@ export function registerRexCommands(program: Command) {
       const { rexStatus } = await import("./status");
       console.log(JSON.stringify(rexStatus(), null, json ? undefined : 2));
     });
-  rex
-    .command("relay <task_id>")
+  preserveOptionValueSyntax(rex.command("relay <task_id>"), true)
     .description("Start a new Codex session from the current committed relay")
     .addOption(
       new Option("--layout <layout>", "Rex split (default) or tab (new window)").choices(["split", "tab"]),
@@ -50,8 +50,7 @@ export function registerRexCommands(program: Command) {
       console.log(JSON.stringify(result, null, options.json ? undefined : 2));
       if (!relaySucceeded(result)) process.exitCode = 1;
     });
-  rex
-    .command("handoff <task_id>")
+  preserveOptionValueSyntax(rex.command("handoff <task_id>"), true)
     .description("Submit the current handoff witness to one live Rex session")
     .requiredOption("--to <target>", "Full session name, session ID or block ID")
     .option("--note <text>", "Fact data for the notification")
