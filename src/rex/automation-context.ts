@@ -7,7 +7,7 @@ import { localWorkbenchDirectory } from "./paths";
 import { resolveNotifyTarget } from "./notify-target";
 import { localRexServer } from "./process";
 import { parseRexObject, runRex, type RexResult } from "./process-cli";
-import { codexAncestry, sameProcess } from "./process-identity";
+import { sameProcess, sourceCodexAncestry } from "./process-identity";
 import {
   confirmTarget,
   object,
@@ -16,6 +16,7 @@ import {
   type BlockRow,
 } from "./session-target";
 import { readSessions, type SessionRecord } from "./sessions";
+import { confirmedTerminalSource, sourceSelector } from "./source-identity";
 
 /** Accept only canonical paths whose existing components are locally owned and not writable by others. */
 export function trustedEntry(path: string, directory: boolean, missing = false): boolean {
@@ -92,18 +93,8 @@ export function automationSource(root: string, deadline: number): SourceResult {
   if (result.status === "no_cli" || result.status === "failed")
     return { status: "unavailable", detail: "Rex CLI or client unavailable" };
   if (result.status === "timeout") return { status: "failed", detail: "Rex source identity query timed out" };
-  const reply = parseRexObject(result);
-  const principal = object(reply?.principal);
-  const selector = reply?.session_id;
-  if (
-    !safeBlockId(selector) ||
-    reply?.block_id !== block ||
-    principal?.kind !== "peer" ||
-    principal.transport !== "unix" ||
-    principal.uid !== process.getuid?.() ||
-    (process.env.REX_SESSION && process.env.REX_SESSION !== selector)
-  )
-    return { status: "failed", detail: "Source identity unavailable" };
+  const selector = sourceSelector(parseRexObject(result), block);
+  if (!selector) return { status: "failed", detail: "Source identity unavailable" };
 
   const listing = blockRows(selector, deadline);
   if (!("rows" in listing)) {
@@ -114,15 +105,17 @@ export function automationSource(root: string, deadline: number): SourceResult {
   }
   const { rows } = listing;
   const sessionId = lifecycleSession();
-  const ancestry = codexAncestry(Math.min(1500, deadline - Date.now()));
+  const ancestry = sourceCodexAncestry(Math.min(1500, deadline - Date.now()));
+  const terminal = confirmedTerminalSource(ancestry, block, selector, root, deadline);
+  const identity = ancestry.root ?? terminal?.identity;
   const matching = readSessions().filter(
     (row) =>
       row.block_id === block &&
       row.process &&
       (!sessionId || row.session_id === sessionId) &&
       sameWorkbench(row, root) &&
-      ancestry.root &&
-      sameProcess(row.process, ancestry.root),
+      identity &&
+      sameProcess(row.process, identity),
   );
   const record = matching[0];
   if (!rows?.some((row) => row.block_id === block))
@@ -130,13 +123,19 @@ export function automationSource(root: string, deadline: number): SourceResult {
   if (
     matching.length === 1 &&
     record.process &&
-    confirmTarget({ block, selector, identity: record.process }, root, deadline, {})
+    confirmTarget({ block, selector, identity: record.process }, root, deadline, { directChild: !!terminal })
   )
     return { source: { block, selector, sessionId: record.session_id, rows } };
 
   // A terminal caller may start a new relay from a shell. Reuse the existing
   // caller-to-terminal ancestry proof, and independently check its workbench.
-  if (!sessionId && !ancestry.root && !ancestry.daemon && resolveNotifyTarget()) {
+  if (
+    !sessionId &&
+    !ancestry.root &&
+    !ancestry.terminalCandidate &&
+    !ancestry.daemon &&
+    resolveNotifyTarget()
+  ) {
     const observed = parseRexObject(
       queryRex(["-s", selector, "block", "call", "-b", block, "process"], deadline),
     );

@@ -61,7 +61,7 @@ export function confirmTarget(
   target: SessionTarget,
   root: string | null,
   deadline: number,
-  automation?: { cwd?: string },
+  automation?: { cwd?: string; directChild?: boolean },
 ): boolean {
   const reply = terminalProcess(target.selector, target.block, deadline, !automation);
   if (!reply || terminalPid(reply, "foreground") !== target.identity.pid) return false;
@@ -76,6 +76,7 @@ export function confirmTarget(
   const child = terminalPid(reply, "child");
   return Boolean(
     child &&
+      (!automation?.directChild || (child === target.identity.pid && reply.child !== null)) &&
       terminalProcessSnapshot(deadline - Date.now())?.contains(target.identity, child) &&
       Date.now() < deadline,
   );

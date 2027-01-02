@@ -268,9 +268,9 @@ function classifyAncestry(rows: Map<number, ProcessRow>, pid: number, deadline: 
   }
 }
 
-/** Distinguish verified daemon ancestry from missing or unsafe foreground identity in one snapshot. */
-export function codexAncestry(timeout = 1500): { root: ProcessIdentity | null; daemon: boolean } {
-  const unknown = { root: null, daemon: false };
+/** Find a continuous terminal prefix, retaining a boundary candidate only for explicit Rex source proof. */
+export function sourceCodexAncestry(timeout = 1500) {
+  const unknown = { root: null, daemon: false, terminalCandidate: null };
   const deadline = Date.now() + timeout;
   const rows = processSnapshot(timeout);
   if (!rows) return unknown;
@@ -279,20 +279,40 @@ export function codexAncestry(timeout = 1500): { root: ProcessIdentity | null; d
   let found: ProcessIdentity | null = null;
   let tty: string | undefined;
   let blocked = false;
+  let conflicting = false;
+  let terminalCandidate: ProcessIdentity | null = null;
   let pid = process.ppid;
   const seen = new Set<number>();
   for (let depth = 0; depth < 24 && pid > 1; depth++) {
     const row = rows.get(pid);
     if (!row || seen.has(pid) || row.ppid === pid || seen.has(row.ppid)) return unknown;
     seen.add(pid);
-    if (row.codexKind === "daemon" && codexExecutable(row.command)) return { root: null, daemon: true };
+    if (row.codexKind === "daemon" && codexExecutable(row.command)) return { ...unknown, daemon: true };
+    const noTty = row.tty === "??" || row.tty === "?";
+    if (!blocked && noTty && row.codexKind === "ordinary" && found && !conflicting) terminalCandidate = found;
+    if (row.codexKind !== "ordinary") terminalCandidate = null;
     if (row.codexKind !== "ordinary" || row.tty === "??" || row.tty === "?" || (tty && tty !== row.tty))
       blocked = true;
     tty ??= row.tty;
-    if (!blocked && foregroundCodex(row)) found = identity(row);
+    if (!blocked && foregroundCodex(row)) {
+      conflicting ||= found !== null;
+      found = identity(row);
+    }
     pid = row.ppid;
   }
-  return pid <= 1 && !blocked ? { root: found, daemon: false } : unknown;
+  if (pid > 1 || Date.now() >= deadline) return unknown;
+  return {
+    root: blocked ? null : found,
+    daemon: false,
+    terminalCandidate:
+      terminalCandidate && processStartSecond(terminalCandidate.started) !== null ? terminalCandidate : null,
+  };
+}
+
+/** Distinguish verified daemon ancestry from missing or unsafe foreground identity in one snapshot. */
+export function codexAncestry(timeout = 1500): { root: ProcessIdentity | null; daemon: boolean } {
+  const { root, daemon } = sourceCodexAncestry(timeout);
+  return { root, daemon };
 }
 
 /** Locate the actual root Codex process without crossing daemon or TTY boundaries. */
