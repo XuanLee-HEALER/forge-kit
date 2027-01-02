@@ -1,4 +1,4 @@
-import type { Command } from "commander";
+import { type Command, Option } from "commander";
 import { registerBinding } from "./binding";
 import { registerNavigation } from "./navigation";
 import { registerPending } from "./pending-cli";
@@ -34,6 +34,34 @@ export function registerRexCommands(program: Command) {
     .action(async ({ json }: { json?: boolean }) => {
       const { rexStatus } = await import("./status");
       console.log(JSON.stringify(rexStatus(), null, json ? undefined : 2));
+    });
+  rex
+    .command("relay <task_id>")
+    .description("Start a new Codex session from the current committed relay")
+    .addOption(
+      new Option("--layout <layout>", "Rex split (default) or tab (new window)").choices(["split", "tab"]),
+    )
+    .option("--focus", "Focus the new Rex pane")
+    .option("--json", "Print a single JSON receipt")
+    .allowExcessArguments(false)
+    .action(async (task, options) => {
+      const { independentRelay, relaySucceeded } = await import("../cli/ledger/rex-automation");
+      const result = await independentRelay(task, options);
+      console.log(JSON.stringify(result, null, options.json ? undefined : 2));
+      if (!relaySucceeded(result)) process.exitCode = 1;
+    });
+  rex
+    .command("handoff <task_id>")
+    .description("Submit the current handoff witness to one live Rex session")
+    .requiredOption("--to <target>", "Full session name, session ID or block ID")
+    .option("--note <text>", "Fact data for the notification")
+    .option("--json", "Print a single JSON receipt")
+    .allowExcessArguments(false)
+    .action(async (task, options) => {
+      const { independentHandoff } = await import("../cli/ledger/rex-automation");
+      const result = await independentHandoff(task, options.to, options.note);
+      console.log(JSON.stringify(result, null, options.json ? undefined : 2));
+      if (result.status !== "dispatched") process.exitCode = 1;
     });
   registerPending(rex);
   registerSessions(rex);
