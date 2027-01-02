@@ -366,7 +366,17 @@ export const testDomains: readonly [readonly string[], readonly string[]][] = [
     ["src/cli/ledger/commands-task-evidence.ts"],
     ["guard", "hooks", "instance", "ship", "ui", "upgrade", "verify"],
   ],
-  [["src/cli/ledger/cli-evidence.ts", "src/cli/ledger/commands-task-evidence.ts"], ["rex"]],
+  [
+    [
+      "src/cli/ledger/cli-evidence.ts",
+      "src/cli/ledger/commands-task-evidence.ts",
+      "src/cli/ledger/commands-delivery.ts",
+      "src/cli/ledger/rex-automation.ts",
+      "src/ledger/relay/relay-projection.ts",
+      "src/ledger/release-checks/release-inspection.ts",
+    ],
+    ["rex"],
+  ],
   [["src/ledger/domain-queries/task-history.ts"], ["cli", "instance", "upgrade", "verify"]],
   [["src/cli/ledger/stats.ts"], ["upgrade"]],
   [["src/ledger/domain-queries/stats.ts"], ["cli", "upgrade"]],

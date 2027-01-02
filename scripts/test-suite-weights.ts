@@ -248,6 +248,7 @@ export const fileSeconds: Readonly<Record<string, number>> = {
   "tests/rex/projection-regression.test.ts": 16,
   "tests/rex/regression-data.test.ts": 15,
   "tests/rex/regression-ui.test.ts": 4,
+  "tests/rex/relay-handoff-contract.test.ts": 130,
   "tests/rex/remote-drift.test.ts": 44,
   "tests/rex/remote-timeout.test.ts": 23,
   "tests/rex/review-notify.test.ts": 4,

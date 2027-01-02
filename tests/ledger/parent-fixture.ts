@@ -11,8 +11,7 @@ export const parentSession = "fixture-parent-session";
 export const childSession = "fixture-child-session";
 export const candidateCli = join(kit, "src/bin/cli.ts");
 
-export function parentFixture() {
-  const s = sandbox();
+export function parentFixture(s = sandbox()) {
   const config = {
     name: "Parent lifecycle",
     repos: ["app", "other", "fresh"],
