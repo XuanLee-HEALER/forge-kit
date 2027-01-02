@@ -69,13 +69,17 @@ function temporary() {
 
 async function holder(path: string, fd0 = true) {
   const fd = openSync(path, "r");
-  const child = Bun.spawn([process.execPath, "-e", 'console.log("ready"); await Bun.sleep(30_000)'], {
-    stdin: fd0 ? fd : "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-    ...(fd0 ? {} : { extraFds: [fd] }),
-  });
-  closeSync(fd);
+  let child: Bun.Subprocess<"ignore", "pipe", "pipe">;
+  try {
+    child = Bun.spawn([process.execPath, "-e", 'console.log("ready"); await Bun.sleep(30_000)'], {
+      stdin: fd0 ? fd : "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+      ...(fd0 ? {} : { extraFds: [fd] }),
+    });
+  } finally {
+    closeSync(fd);
+  }
   const cleanup = async () => {
     if (child.exitCode === null) child.kill("SIGKILL");
     await child.exited;
@@ -261,8 +265,10 @@ async function stopped(pid: number, expected: boolean) {
 for (const resume of [resumeVerificationOwner, resumeVerificationSupervisor]) {
   test(`T03 ${resume.name} preserves identity and witness authorization`, async () => {
     const f = temporary();
-    const writer = await holder(f.path);
+    let cleanupWriter: (() => Promise<void>) | undefined;
     try {
+      const writer = await holder(f.path);
+      cleanupWriter = writer.cleanup;
       const identity = verificationProcessIdentity(writer.pid)!;
       expect(identity).toBeTruthy();
       process.kill(writer.pid, "SIGSTOP");
@@ -281,7 +287,7 @@ for (const resume of [resumeVerificationOwner, resumeVerificationSupervisor]) {
       resume(writer.pid, identity, f.path);
       await stopped(writer.pid, false);
     } finally {
-      await writer.cleanup();
+      await cleanupWriter?.();
       f.cleanup();
     }
   }, 10_000);
